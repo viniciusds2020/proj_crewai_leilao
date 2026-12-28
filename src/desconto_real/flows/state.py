@@ -10,6 +10,7 @@ class DescontoRealState(BaseModel):
     analisados_ids: list[int] = Field(default_factory=list)
     erros: list[str] = Field(default_factory=list)
     rota_resumo: dict[str, int] = Field(default_factory=dict)
+    documentos: dict[str, int] = Field(default_factory=dict)
     tokens: int = 0
     demo: bool = False
     etapa: str = "inicio"

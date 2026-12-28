@@ -1,7 +1,8 @@
 import argparse
 import json
 import logging
-from datetime import datetime
+import os
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from desconto_real import settings  # noqa: F401
@@ -21,27 +22,61 @@ def coletar(uf):
     return flow.state
 
 
-def agendar(uf):
-    from apscheduler.schedulers.blocking import BlockingScheduler
+def dia_local(data):
+    if data.tzinfo is None:
+        data = data.replace(tzinfo=timezone.utc)
+    return data.astimezone(ZoneInfo("America/Sao_Paulo")).date()
+
+
+def coleta_ja_executada(uf, data):
     from sqlalchemy import select
 
     from desconto_real.db.models import Coleta
     from desconto_real.db.repository import session
 
+    with session() as db:
+        coletas = db.scalars(
+            select(Coleta).where(Coleta.uf == uf).order_by(Coleta.executada_em.desc()).limit(100)
+        )
+        demo = os.getenv("DEMO_MODE", "true").lower() == "true"
+        return any(
+            dia_local(c.executada_em) == dia_local(data) and c.url.startswith("fixture:") == demo
+            for c in coletas
+        )
+
+
+def agendar(uf):
+    from apscheduler.schedulers.blocking import BlockingScheduler
+
+    from desconto_real.tools.caixa_csv_tool import UFS
+
+    if uf not in UFS:
+        raise ValueError("UF inválida")
+    if os.getenv("CAIXA_CSV_FILE", "").strip() and os.getenv("DEMO_MODE", "true").lower() != "true":
+        raise ValueError(
+            "Agendamento automático exige CAIXA_CSV_FILE vazio; arquivo manual pode ficar desatualizado"
+        )
     tz = ZoneInfo("America/Sao_Paulo")
 
     def job():
-        with session() as db:
-            ultima = db.scalar(
-                select(Coleta).where(Coleta.uf == uf).order_by(Coleta.executada_em.desc()).limit(1)
-            )
-            if ultima and ultima.executada_em.date() == datetime.now(tz).date():
-                return
-        coletar(uf)
+        if coleta_ja_executada(uf, datetime.now(tz)):
+            logging.info("Coleta diária já registrada para %s", uf)
+            return
+        state = coletar(uf)
+        if state.coleta_id is None:
+            logging.error("Fonte indisponível; histórico preservado (%s)", uf)
         logging.info("Alertas: envio desativado no MVP; apenas cadastro.")
 
     scheduler = BlockingScheduler(timezone=tz)
-    scheduler.add_job(job, "cron", hour=8, minute=0, max_instances=1, coalesce=True)
+    scheduler.add_job(
+        job,
+        "cron",
+        hour=int(os.getenv("COLETA_HORA", "8")),
+        minute=int(os.getenv("COLETA_MINUTO", "0")),
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+    )
     scheduler.start()
 
 

@@ -1,7 +1,7 @@
 import os
 from functools import lru_cache
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
 from desconto_real import settings
@@ -16,6 +16,23 @@ def engine(url):
         url, **({"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {})
     )
     Base.metadata.create_all(e)
+    # Migração aditiva para instalações da versão anterior, sem apagar histórico.
+    with e.begin() as conn:
+        additions = {
+            "imovel": {"financiamento_caixa": "BOOLEAN"},
+            "chamada_llm": {"entrada_real": "NUMERIC(14, 0)", "saida_real": "NUMERIC(14, 0)"},
+            "edital": {
+                "documento_hash": "VARCHAR(64)",
+                "origem_detalhe": "TEXT",
+                "cache_hit": "BOOLEAN",
+                "qtd_paginas": "NUMERIC(8, 0)",
+            },
+        }
+        for table, fields in additions.items():
+            columns = {c["name"] for c in inspect(conn).get_columns(table)}
+            for name, definition in fields.items():
+                if name not in columns:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}"))
     return e
 
 

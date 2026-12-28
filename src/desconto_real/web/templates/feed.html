@@ -4,15 +4,15 @@
 <form class="bg-white border rounded-xl p-4 my-6 grid gap-3 sm:grid-cols-3 lg:grid-cols-6" method="get">
 <label>UF<input name="uf" value="{{uf}}" maxlength="2" class="border p-2 w-full rounded"></label>
 <label>Cidade<input name="cidade" value="{{cidade}}" class="border p-2 w-full rounded"></label>
-<label>Modalidade<select name="modalidade" class="border p-2 w-full rounded"><option value="">Todas</option>{% for m in ["1º leilão SFI","2º leilão SFI","licitação aberta","venda direta online","venda online"] %}<option value="{{m}}" {% if modalidade==m %}selected{% endif %}>{{m}}</option>{% endfor %}</select></label>
+<label>Modalidade<select name="modalidade" class="border p-2 w-full rounded"><option value="">Todas</option>{% for m in ["1º leilão SFI","2º leilão SFI","leilão SFI - edital único","leilão SFI","licitação aberta","venda direta online","venda online"] %}<option value="{{m}}" {% if modalidade==m %}selected{% endif %}>{{m}}</option>{% endfor %}</select></label>
 <label>Preço mínimo<input type="number" name="preco_min" value="{{preco_min}}" class="border p-2 w-full rounded"></label>
 <label>Preço máximo<input type="number" name="preco_max" value="{{preco_max}}" class="border p-2 w-full rounded"></label>
 <label>Desconto mínimo (%)<input type="number" name="desconto_min" value="{{desconto_min}}" class="border p-2 w-full rounded"></label>
 <label class="sm:col-span-2"><input type="checkbox" name="edital_lido" value="true" {% if edital_lido %}checked{% endif %}> Só com edital aprovado</label><button class="bg-slate-900 text-white rounded p-2">Filtrar</button></form>
-<section class="grid gap-4 md:grid-cols-2">{% for r in rows %}<article class="border bg-white rounded-xl p-5">
+<p class="text-sm text-slate-600 mb-4">{{total}} imóveis encontrados · Página {{page}}</p><section class="grid gap-4 md:grid-cols-2">{% for r in rows %}<article class="border bg-white rounded-xl p-5">
 <div class="flex justify-between"><span class="text-xs uppercase text-slate-500">{{r.imovel.modalidade}}</span><span class="text-xs">{{"Analisado" if r.analisado else "Sem leitura de edital"}}</span></div>
-<h2 class="text-xl font-semibold mt-2">{{r.imovel.cidade}} · {{r.imovel.bairro}}</h2>
+<h2 class="text-xl font-semibold mt-2">{{r.imovel.cidade}} · {{r.imovel.bairro}}</h2><p class="text-xs text-slate-600 mt-1">{{r.imovel.tipo or "Tipo não informado"}}{% if r.imovel.area_m2 %} · {{r.imovel.area_m2}} m²{% endif %} · Financiamento (lista Caixa): {{ "Sim" if r.imovel.financiamento_caixa is sameas true else "Não" if r.imovel.financiamento_caixa is sameas false else "Não informado" }}</p>
 <div class="grid grid-cols-2 gap-3 my-4"><div><small>Avaliação</small><p>{{r.imovel.avaliacao|moeda}}</p></div><div><small>Preço mínimo</small><p>{{r.imovel.preco_minimo|moeda}}</p></div><div class="col-span-2 bg-slate-100 p-3 rounded"><small>Custo total estimado</small><p class="text-2xl font-semibold">{{r.precificacao.custo_total|moeda}}</p></div>
 <div><small>Desconto de vitrine</small><p class="text-lg">{{r.imovel.desconto_vitrine|pct}}</p></div><div><small>Desconto líquido</small><p class="text-xl font-bold {% if r.precificacao.desconto_liquido < 0 %}text-red-700{% else %}text-emerald-700{% endif %}">{{r.precificacao.desconto_liquido|pct}}</p></div></div>
 <div class="flex flex-wrap gap-1 mb-4">{% for a in r.alertas %}<span class="text-xs bg-amber-100 text-amber-900 px-2 py-1 rounded">{{a}}</span>{% endfor %}</div><a class="font-semibold text-emerald-800" href="/imovel/{{r.imovel.numero_caixa}}">Ver composição do custo →</a></article>{% else %}<p>Nenhum imóvel. Execute a coleta pela CLI ou pelo admin.</p>{% endfor %}</section>
-{% endblock %}
+<nav class="flex justify-between mt-6" aria-label="Paginação">{% if prev_link %}<a class="border rounded p-2" href="{{prev_link}}">Anterior</a>{% endif %}{% if next_link %}<a class="border rounded p-2 ml-auto" href="{{next_link}}">Próxima</a>{% endif %}</nav>{% endblock %}

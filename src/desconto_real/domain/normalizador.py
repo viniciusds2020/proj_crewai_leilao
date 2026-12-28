@@ -21,7 +21,13 @@ def dinheiro(valor):
 def modalidade(valor):
     v = chave(valor)
     if "leilao" in v:
-        return "2º leilão SFI" if v.startswith("2") else "1º leilão SFI"
+        if "editalunico" in v:
+            return "leilão SFI - edital único"
+        if v.startswith("2"):
+            return "2º leilão SFI"
+        if v.startswith("1"):
+            return "1º leilão SFI"
+        return "leilão SFI"
     if "licitacao" in v:
         return "licitação aberta"
     if "direta" in v:
@@ -33,3 +39,28 @@ def modalidade(valor):
 
 def desconto(preco, avaliacao):
     return float(1 - preco / avaliacao) if preco is not None and avaliacao and avaliacao > 0 else None
+
+
+def tipo_area_descricao(descricao):
+    """Campos textuais da Caixa usam ponto decimal, não o formato dos preços."""
+    tipo = descricao.split(",", 1)[0].strip() if descricao else ""
+    areas = {}
+    for medida, rotulo in re.findall(
+        r"(\d+(?:[.,]\d+)?)\s+de\s+área\s+(privativa|total|do terreno)",
+        descricao,
+        flags=re.IGNORECASE,
+    ):
+        valor = Decimal(medida.replace(",", "."))
+        if valor > 0:
+            areas[rotulo.lower()] = valor
+    prioridade = (
+        ("do terreno", "privativa", "total")
+        if chave(tipo) == "terreno"
+        else ("privativa", "total", "do terreno")
+    )
+    area = next((areas[k] for k in prioridade if k in areas), None)
+    return tipo, area
+
+
+def financiamento_caixa(valor):
+    return {"sim": True, "nao": False}.get(chave(valor))

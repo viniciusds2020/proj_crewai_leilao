@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 
 from desconto_real.db.models import CacheLLM, ChamadaLLM
 from desconto_real.db.repository import session
+from desconto_real.domain.normalizador import chave
 from desconto_real.tools.edital_pdf_tool import EditalPdfTool
 
 
@@ -33,7 +35,37 @@ class AnaliseEdital(BaseModel):
     citacoes: dict[str, Citacao] = Field(default_factory=dict)
 
 
-def validar(analise, paginas):
+def redigir_texto(texto):
+    """Mascaramento conservador de CPFs, CNPJs, e-mails e telefones explícitos."""
+    patterns = (
+        r"(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)",
+        r"(?<!\d)\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}(?!\d)",
+        r"(?<!\d)\d{14}(?!\d)",
+        r"(?<!\d)\d{11}(?!\d)",
+        r"(?i)[\w.+-]+@[\w.-]+\.[a-z]{2,}",
+        r"(?<!\d)\(\d{2}\)\s*\d{4,5}-\d{4}(?!\d)",
+    )
+    for pattern in patterns:
+        texto = re.sub(pattern, "[DADO OMITIDO]", texto)
+    return texto
+
+
+def escopo_citacao(trecho, numero):
+    if not numero:
+        return True
+    # Não se transfere uma condição de outro lote de um edital compartilhado.
+    id_digits = re.sub(r"\D", "", str(numero))
+    ids = re.findall(r"(?<!\d)\d{12}[- ]?\d(?!\d)", trecho)
+    ids = {re.sub(r"\D", "", n) for n in ids}
+    if ids:
+        return ids == {id_digits}
+    normal = chave(trecho)
+    return any(x in normal for x in ("todososimoveis", "todososlotes", "todososbens")) and not any(
+        x in normal for x in ("exceto", "salvo", "ressalva", "ressalvado")
+    )
+
+
+def validar(analise, paginas, numero=None):
     campos = analise.model_dump(exclude={"citacoes"})
     cit = {}
     for nome, valor in campos.items():
@@ -41,6 +73,8 @@ def validar(analise, paginas):
         if (
             valor is not None
             and c
+            and "[DADO OMITIDO]" not in c.trecho
+            and escopo_citacao(c.trecho, numero)
             and any(
                 p["pagina"] == c.pagina and " ".join(c.trecho.split()) in " ".join(p["texto"].split())
                 for p in paginas
@@ -122,6 +156,10 @@ class GuardedLLM(LLM):
                 self._calls += 1
                 state.tokens += reserva
                 start = time.monotonic()
+                try:
+                    antes = self.get_token_usage_summary()
+                except Exception:
+                    antes = None
                 ok = False
                 error = None
                 try:
@@ -132,6 +170,20 @@ class GuardedLLM(LLM):
                     error = type(exc).__name__
                     raise
                 finally:
+                    entrada_real = saida_real = None
+                    try:
+                        depois = self.get_token_usage_summary()
+                        if antes and depois.successful_requests > antes.successful_requests:
+                            entrada_real = depois.prompt_tokens - antes.prompt_tokens
+                            saida_real = depois.completion_tokens - antes.completion_tokens
+                            # Não liberar a reserva; contabilizar eventual excedente real.
+                            extra = max(0, entrada_real + saida_real - reserva)
+                            state.tokens += extra
+                            if extra:
+                                inicio, reservado = WINDOW.pop()
+                                WINDOW.append((inicio, reservado + extra))
+                    except Exception:
+                        entrada_real = saida_real = None
                     with session() as db:
                         db.add(
                             ChamadaLLM(
@@ -139,6 +191,8 @@ class GuardedLLM(LLM):
                                 modelo=self.model,
                                 entrada=entrada,
                                 saida=saida,
+                                entrada_real=entrada_real,
+                                saida_real=saida_real,
                                 latencia=time.monotonic() - start,
                                 sucesso=ok,
                                 erro=error,
@@ -163,7 +217,7 @@ class LeitorEditalCrew:
             "groq/llama-3.3-70b-versatile" if forte else "groq/llama-3.1-8b-instant",
         )
         key = hashlib.sha256(
-            json.dumps([modelo, papel, "v1", contexto], ensure_ascii=False).encode()
+            json.dumps([modelo, papel, "v2-escopo-e-redacao", contexto], ensure_ascii=False).encode()
         ).hexdigest()
         with session() as db:
             cached = db.get(CacheLLM, key)
@@ -213,10 +267,11 @@ class LeitorEditalCrew:
                 db.commit()
         return result
 
-    def analisar(self, paginas):
+    def analisar(self, paginas, numero=None):
         resultado = {"campos": {}, "citacoes": {}}
         if not os.getenv("GROQ_API_KEY"):
             return resultado, template({})
+        paginas = [{"pagina": p["pagina"], "texto": redigir_texto(p["texto"])} for p in paginas]
         conflitos = set()
         limite = max(1, (int(os.getenv("LLM_MAX_TOKENS_CHAMADA", "6000")) - 3000) * 3)
         for page in paginas:
@@ -224,8 +279,14 @@ class LeitorEditalCrew:
                 chunk = {"pagina": page["pagina"], "texto": page["texto"][offset : offset + limite]}
                 for attempt in range(2):
                     try:
-                        raw = self._kick("leitor_edital", json.dumps(chunk, ensure_ascii=False), [chunk])
-                        verified = validar(AnaliseEdital.model_validate(raw), [chunk])
+                        context = dict(chunk)
+                        if numero:
+                            context["imovel_alvo"] = str(numero)
+                            context["regra"] = (
+                                "Não atribua condições de outros lotes; cite o identificador do imóvel ou aplicação explícita a todos os imóveis sem exceções."
+                            )
+                        raw = self._kick("leitor_edital", json.dumps(context, ensure_ascii=False), [chunk])
+                        verified = validar(AnaliseEdital.model_validate(raw), [chunk], numero)
                         for k, v in verified["campos"].items():
                             if v is None or k in conflitos:
                                 continue
