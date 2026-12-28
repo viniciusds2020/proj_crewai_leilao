@@ -40,7 +40,9 @@ def coleta_ja_executada(uf, data):
         )
         demo = os.getenv("DEMO_MODE", "true").lower() == "true"
         return any(
-            dia_local(c.executada_em) == dia_local(data) and c.url.startswith("fixture:") == demo
+            c.sucesso
+            and dia_local(c.executada_em) == dia_local(data)
+            and c.url.startswith("fixture:") == demo
             for c in coletas
         )
 
@@ -59,13 +61,18 @@ def agendar(uf):
     tz = ZoneInfo("America/Sao_Paulo")
 
     def job():
+        from desconto_real.services.monitoramento import enviar_pendentes
+
         if coleta_ja_executada(uf, datetime.now(tz)):
             logging.info("Coleta diária já registrada para %s", uf)
-            return
-        state = coletar(uf)
-        if state.coleta_id is None:
-            logging.error("Fonte indisponível; histórico preservado (%s)", uf)
-        logging.info("Alertas: envio desativado no MVP; apenas cadastro.")
+        else:
+            state = coletar(uf)
+            if state.coleta_id is None:
+                logging.error("Fonte indisponível; histórico preservado (%s)", uf)
+        try:
+            logging.info("Alertas: %s", enviar_pendentes())
+        except Exception as exc:
+            logging.error("Envio de alertas não realizado: %s", type(exc).__name__)
 
     scheduler = BlockingScheduler(timezone=tz)
     scheduler.add_job(
@@ -87,11 +94,16 @@ def main():
         cmd = sub.add_parser(command)
         cmd.add_argument("--uf", default="RJ")
     sub.add_parser("servir")
+    sub.add_parser("enviar-alertas")
     args = parser.parse_args()
     if args.command == "servir":
         import uvicorn
 
         uvicorn.run("desconto_real.web.app:app", host="0.0.0.0", port=8000)
+    elif args.command == "enviar-alertas":
+        from desconto_real.services.monitoramento import enviar_pendentes
+
+        print(json.dumps(enviar_pendentes(), ensure_ascii=False))
     elif args.command == "agendar":
         agendar(args.uf.upper())
     else:

@@ -18,3 +18,34 @@ jobs:
       - run: pip install -e '.[dev]'
       - run: ruff check .
       - run: pytest -q
+  release-v07:
+    needs: pytest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-v0.7.0
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publicar release v0.7.0 somente após testes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! grep -qx 'version = "0.7.0"' pyproject.toml; then
+            echo "Etapa exclusiva da versão v0.7.0; sem publicação."
+            exit 0
+          fi
+          if gh release view v0.7.0 >/dev/null 2>&1; then
+            echo "Release v0.7.0 já existe; sem republicação."
+            exit 0
+          fi
+          if git show-ref --verify --quiet refs/tags/v0.7.0; then
+            test "$(git rev-list -n1 refs/tags/v0.7.0)" = "$GITHUB_SHA"
+          fi
+          gh release create v0.7.0 --target "$GITHUB_SHA" --title "Desconto Real v0.7.0 — Monitoramento inteligente" --notes-file docs/RELEASE-v0.7.0.md --latest

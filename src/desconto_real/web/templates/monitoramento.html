@@ -1,0 +1,48 @@
+{% extends "base.html" %}{% block content %}
+<div class="flex flex-wrap justify-between items-start gap-3"><div><h1 class="text-3xl font-bold">Monitoramento de oportunidades</h1><p class="text-slate-600 mt-2">Regras, favoritos e alterações registradas nas coletas.</p></div><span class="rounded-lg px-3 py-2 bg-slate-100 text-sm">E-mail: {{ "habilitado" if r.email_habilitado else "desabilitado" }}{% if r.demo %} · DEMO{% endif %}</span></div>
+<p id="status" role="status" class="text-sm text-slate-600 mt-3"></p>
+<div class="grid lg:grid-cols-2 gap-4 mt-5">
+<section class="bg-white border rounded-xl p-5"><h2 class="text-lg font-semibold mb-3">Nova regra de alerta</h2>
+<form id="regra" class="space-y-3">
+<label class="block text-sm">Nome<input name="nome" required maxlength="100" class="border rounded p-2 w-full mt-1" placeholder="Apartamento até R$ 200 mil"></label>
+<div class="grid grid-cols-2 gap-2"><label class="text-sm">UF<input name="uf" value="RJ" required maxlength="2" class="border rounded p-2 w-full mt-1"></label><label class="text-sm">Cidade<input name="cidade" maxlength="100" class="border rounded p-2 w-full mt-1"></label><label class="text-sm">Preço máximo (R$)<input type="number" name="preco_max" min="0.01" step="0.01" class="border rounded p-2 w-full mt-1"></label><label class="text-sm">Desconto líquido mínimo (%)<input type="number" name="desconto_min" min="-1000" max="100" step="0.01" class="border rounded p-2 w-full mt-1"></label></div>
+<fieldset class="text-sm"><legend class="font-medium">Eventos</legend><div class="grid grid-cols-2 gap-2 mt-2">{% for k,v in rotulos.items() if k!="base" %}<label><input type="checkbox" name="tipos" value="{{k}}" {% if k in ["novo","reativado","preco_reduzido"] %}checked{% endif %}> {{v}}</label>{% endfor %}</div></fieldset>
+<label class="block text-sm"><input type="checkbox" name="apenas_favoritos"> Somente imóveis favoritos</label>
+<label class="block text-sm"><input type="checkbox" name="notificar_email"> Autorizar envio por e-mail para este endereço</label>
+<label class="block text-sm">Destinatário (opcional)<input name="email" type="email" maxlength="254" class="block border rounded p-2 w-full mt-1"></label>
+<p class="text-xs text-slate-600">O painel funciona sem SMTP. A regra observa somente coletas posteriores ao cadastro; e-mail nunca é enviado em demonstração.</p>
+<button class="bg-emerald-700 text-white rounded-lg px-4 py-2">Criar regra</button>
+</form></section>
+<section class="bg-white border rounded-xl p-5"><h2 class="text-lg font-semibold mb-3">Imóveis favoritos</h2>
+<form id="favorito" class="flex gap-2"><input name="numero" required maxlength="80" value="{{numero}}" placeholder="Número Caixa" class="border rounded p-2 flex-1 min-w-0"><button class="bg-emerald-700 text-white rounded-lg px-4 py-2">Adicionar</button></form>
+{% for f in r.favoritos %}<div class="border-b py-3 flex justify-between gap-3 items-center"><div><a href="/imovel/{{f.numero|urlencode}}" class="text-sm font-semibold text-emerald-800">{{f.numero}} · {{f.cidade}}</a><p class="text-xs text-slate-600">{{f.bairro}} · {{f.status}} · {{f.preco|moeda}}</p></div><button class="text-sm text-red-700" data-url="/api/admin/monitoramento/favoritos/{{f.numero|urlencode}}/remover">Remover</button></div>{% else %}<p class="text-sm text-slate-600 mt-4">Nenhum favorito cadastrado.</p>{% endfor %}
+</section></div>
+<section class="bg-white border rounded-xl p-5 mt-5"><h2 class="text-lg font-semibold mb-3">Regras cadastradas</h2>
+{% for x in r.regras %}<div class="border-b py-3 flex flex-wrap justify-between items-start gap-2"><div><strong>{{x.nome}}</strong> · <span class="text-sm">{{ "Ativa" if x.ativa else "Desativada" }}</span><p class="text-xs text-slate-600">{{x.uf}} · {{x.cidade or "Todas as cidades"}} · Teto: {{x.preco_max|moeda}} · Desconto mínimo: {{x.desconto_min if x.desconto_min is not none else "—"}} · {{ "Favoritos" if x.apenas_favoritos else "Todos" }} · {{ "E-mail autorizado" if x.notificar_email else "Painel" }}</p><p class="text-xs text-slate-600">{% for t in x.tipos %}{{rotulos[t]}}{% if not loop.last %}, {% endif %}{% endfor %}</p></div>{% if x.ativa %}<button class="text-sm border rounded px-3 py-1" data-url="/api/admin/monitoramento/regras/{{x.id}}/desativar">Desativar</button>{% endif %}</div>{% else %}<p class="text-sm text-slate-600">Nenhuma regra cadastrada.</p>{% endfor %}</section>
+<section class="bg-white border rounded-xl p-5 mt-5"><h2 class="text-lg font-semibold mb-3">Alertas por coleta</h2>
+{% for x in r.entregas %}<details class="border-b py-3"><summary class="cursor-pointer font-medium">{{x.regra}} · {{x.registro.quantidade}} eventos · {{x.registro.estado}}</summary><p class="text-xs text-slate-600 my-2">{{x.registro.criado_em}} · até 100 eventos no digest {% if x.registro.erro %}· {{x.registro.erro}}{% endif %}</p>{% for e in x.registro.itens %}<p class="text-sm py-1"><a class="text-emerald-800" href="/imovel/{{e.numero|urlencode}}/historico">{{e.numero}}</a> · {{e.cidade}} · {{rotulos[e.tipo]}} · R$ {{e.preco_atual}}</p>{% endfor %}</details>{% else %}<p class="text-sm text-slate-600">Nenhum alerta registrado. As regras serão aplicadas na próxima coleta.</p>{% endfor %}</section>
+<section class="bg-white border rounded-xl p-5 mt-5 overflow-x-auto"><h2 class="text-lg font-semibold mb-3">Últimas alterações</h2><table class="w-full text-sm whitespace-nowrap"><thead class="bg-slate-100"><tr><th class="p-2 text-left">Imóvel</th><th class="p-2 text-left">Evento</th><th class="p-2 text-right">Anterior</th><th class="p-2 text-right">Atual</th></tr></thead><tbody>{% for x in r.eventos %}<tr class="border-b"><td class="p-2"><a class="text-emerald-800" href="/imovel/{{x.numero|urlencode}}/historico">{{x.numero}}</a> · {{x.cidade}}</td><td class="p-2">{{rotulos[x.evento.tipo]}}</td><td class="p-2 text-right">{{x.evento.preco_anterior|moeda}}</td><td class="p-2 text-right">{{x.evento.preco_atual|moeda}}</td></tr>{% else %}<tr><td colspan="4" class="p-3">Sem histórico ainda.</td></tr>{% endfor %}</tbody></table></section>
+<script>
+(() => {
+ const status=document.getElementById("status");
+ async function post(url,body={}) {
+   try {
+    const response=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Action":"1"},body:JSON.stringify(body)});
+    const data=await response.json();
+    if(!response.ok) throw new Error(typeof data.detail==="string"?data.detail:"Confira os campos.");
+    location.reload();
+   } catch(e) {status.textContent=e.message;}
+ }
+ document.getElementById("regra").addEventListener("submit",e=>{
+   e.preventDefault(); const f=new FormData(e.target);
+   post("/api/admin/monitoramento/regras",{nome:f.get("nome"),uf:f.get("uf"),cidade:f.get("cidade"),
+      preco_max:f.get("preco_max")||null,desconto_min:f.get("desconto_min")||null,tipos:f.getAll("tipos"),
+      apenas_favoritos:f.has("apenas_favoritos"),notificar_email:f.has("notificar_email"),email:f.get("email")||null});
+ });
+ document.getElementById("favorito").addEventListener("submit",e=>{
+   e.preventDefault(); const n=new FormData(e.target).get("numero");
+   post("/api/admin/monitoramento/favoritos/"+encodeURIComponent(n)+"/adicionar");
+ });
+ for(const b of document.querySelectorAll("[data-url]")) b.addEventListener("click",()=>post(b.dataset.url));
+})();
+</script>{% endblock %}

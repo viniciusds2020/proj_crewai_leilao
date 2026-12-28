@@ -12,5 +12,6 @@ class DescontoRealState(BaseModel):
     rota_resumo: dict[str, int] = Field(default_factory=dict)
     documentos: dict[str, int] = Field(default_factory=dict)
     tokens: int = 0
+    alertas_gerados: int = 0
     demo: bool = False
     etapa: str = "inicio"
