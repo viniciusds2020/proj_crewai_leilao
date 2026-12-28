@@ -32,6 +32,7 @@ class Imovel(Base):
     tipo: Mapped[str]
     area_m2 = mapped_column(Numeric(14, 2), nullable=True)
     modalidade: Mapped[str]
+    financiamento_caixa = mapped_column(Boolean, nullable=True)
     preco_minimo = mapped_column(Numeric(14, 2))
     avaliacao = mapped_column(Numeric(14, 2), nullable=True)
     desconto_vitrine = mapped_column(Float, nullable=True)

@@ -43,3 +43,40 @@ def test_rejeitar_fixture_como_oficial(monkeypatch):
     monkeypatch.setenv("CAIXA_CSV_FILE", str(FIX))
     with pytest.raises(ValueError, match="Fixture demonstrativa"):
         CaixaListaImoveisTool()._run("RJ")
+
+
+def test_layout_real_caixa():
+    # Amostra sintética que replica o cabeçalho e formato do CSV oficial.
+    raw = """\n Lista de Imóveis da Caixa;;Data de geração:;24/12/2026;;;;;;;
+ N° do imóvel;UF;Cidade;Bairro;Endereço;Preço;Valor de avaliação;Desconto;Financiamento;Descrição;Modalidade de venda;Link de acesso
+\n 9999999000001 ;RJ ;NITEROI ;CENTRO ;RUA FICTÍCIA;58.350,13;132.000,00;55.80;Não;Casa, 0.00 de área total, 58.46 de área privativa, 190.00 de área do terreno.;Leilão SFI - Edital Único;https://venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnimovel=9999999000001
+9999999000002;RJ;NITEROI;CENTRO;RUA FICTÍCIA;100.000,00;200.000,00;50.00;Sim;Terreno, 0.00 de área total, 0.00 de área privativa, 371.25 de área do terreno.;Venda Direta Online;https://venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnimovel=9999999000002
+""".encode("latin-1")
+    from decimal import Decimal
+
+    casa, terreno = parse_csv(raw, "RJ")
+    assert casa["tipo"] == "Casa"
+    assert casa["area_m2"] == Decimal("58.46")
+    assert casa["financiamento_caixa"] is False
+    assert casa["modalidade"] == "leilão SFI - edital único"
+    assert terreno["area_m2"] == Decimal("371.25")
+    assert terreno["financiamento_caixa"] is True
+
+
+def test_migracao_coluna_financiamento(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine, inspect, text
+
+    from desconto_real.db.repository import engine
+
+    url = f"sqlite:///{tmp_path}/anterior.db"
+    original = engine(url)
+    with original.begin() as conn:
+        # Simular banco criado pela revisão anterior (sem coluna nova).
+        conn.execute(text("ALTER TABLE imovel DROP COLUMN financiamento_caixa"))
+    original.dispose()
+    engine.cache_clear()
+    with create_engine(url).connect() as conn:
+        assert "financiamento_caixa" not in {c["name"] for c in inspect(conn).get_columns("imovel")}
+    monkeypatch.setenv("DATABASE_URL", url)
+    with session() as db:
+        assert "financiamento_caixa" in {c["name"] for c in inspect(db.connection()).get_columns("imovel")}

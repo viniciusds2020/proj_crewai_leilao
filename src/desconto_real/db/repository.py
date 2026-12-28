@@ -1,7 +1,7 @@
 import os
 from functools import lru_cache
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
 from desconto_real import settings
@@ -16,6 +16,11 @@ def engine(url):
         url, **({"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {})
     )
     Base.metadata.create_all(e)
+    # Migração aditiva para instalações da versão anterior, sem apagar histórico.
+    with e.begin() as conn:
+        columns = {c["name"] for c in inspect(conn).get_columns("imovel")}
+        if "financiamento_caixa" not in columns:
+            conn.execute(text("ALTER TABLE imovel ADD COLUMN financiamento_caixa BOOLEAN"))
     return e
 
 

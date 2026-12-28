@@ -9,7 +9,14 @@ import httpx
 from crewai.tools import BaseTool
 
 from desconto_real import settings
-from desconto_real.domain.normalizador import chave, desconto, dinheiro, modalidade
+from desconto_real.domain.normalizador import (
+    chave,
+    desconto,
+    dinheiro,
+    financiamento_caixa,
+    modalidade,
+    tipo_area_descricao,
+)
 
 UFS = set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split())
 FIXTURE = settings.ROOT / "tests/fixtures/caixa_rj.csv"
@@ -40,6 +47,8 @@ def parse_csv(raw, uf):
     for row in rows[header + 1 :]:
         if not any(row):
             continue
+        if len(row) != len(names):
+            raise ValueError("Linha CSV com número de colunas divergente")
         d = dict(zip(names, row))
 
         def get(*keys):
@@ -55,6 +64,7 @@ def parse_csv(raw, uf):
         row_uf = get("uf") or uf
         if row_uf.upper() != uf:
             raise ValueError("UF divergente")
+        tipo_desc, area_desc = tipo_area_descricao(get("descricao"))
         result.append(
             dict(
                 numero_caixa=numero,
@@ -62,8 +72,9 @@ def parse_csv(raw, uf):
                 cidade=get("cidade", "municipio").title(),
                 bairro=get("bairro").title(),
                 endereco=get("endereco"),
-                tipo=get("tipo"),
-                area_m2=dinheiro(get("area", "aream2")),
+                tipo=get("tipo") or tipo_desc,
+                area_m2=dinheiro(get("area", "aream2")) or area_desc,
+                financiamento_caixa=financiamento_caixa(get("financiamento")),
                 modalidade=modalidade(get("modalidadedevenda", "modalidade")),
                 preco_minimo=preco,
                 avaliacao=aval,
