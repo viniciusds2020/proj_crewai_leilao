@@ -23,6 +23,7 @@ def test_e2e(monkeypatch, tmp_path):
     assert rows[0]["imovel"]["numero_caixa"] == "DEMO-001"
     assert rows[-1]["precificacao"]["desconto_liquido"] < 0
     assert not rows[0]["analisado"]
+    assert rows[0]["risco"]["pontos"] == 65
     assert c.get("/").status_code == 200
     assert c.get("/imovel/DEMO-001").status_code == 200
     assert c.post("/api/admin/dossies/DEMO-001/aprovar").status_code == 401
@@ -48,5 +49,11 @@ def test_e2e(monkeypatch, tmp_path):
     )
     detail = c.get("/api/imoveis/DEMO-001").json()
     assert detail["analisado"] and detail["campos"]["ocupado"] == "sim"
+    assert detail["risco"]["campos_confirmados"] == 1
+    assert detail["risco"]["pontos"] == 50
+    approved = c.get("/api/imoveis", params={"edital_lido": True, "limit": 1})
+    assert approved.headers["X-Total-Count"] == "1"
+    assert len(approved.json()) == 1
+    assert c.get("/api/dashboard", params={"edital": "aprovado"}).json()["total"] == 1
     p = c.post("/api/imoveis/DEMO-001/simular", json={"lance": 150000}).json()
     assert p["custo_total"] == detail["precificacao"]["custo_total"]

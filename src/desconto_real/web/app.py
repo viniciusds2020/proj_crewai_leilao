@@ -4,13 +4,15 @@ import os
 import uuid
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urlsplit
+from typing import Annotated
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.orm import defer
 
 from desconto_real import settings  # noqa: F401
 from desconto_real.db.models import (
@@ -29,8 +31,10 @@ from desconto_real.db.repository import session, upsert
 from desconto_real.domain.alertas import alertas
 from desconto_real.domain.normalizador import chave
 from desconto_real.domain.precificador import precificar
+from desconto_real.domain.risco import avaliar_risco
 from desconto_real.flows.desconto_real_flow import DescontoRealFlow
 from desconto_real.tools.caixa_csv_tool import UFS
+from desconto_real.web.mercado import Filtros, resumo
 
 app = FastAPI(title="Desconto Real")
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
@@ -81,6 +85,10 @@ def detalhe(db, item):
     a = db.scalar(select(AnaliseEdital).where(AnaliseEdital.imovel_id == item.id))
     d = db.scalar(select(Dossie).where(Dossie.imovel_id == item.id))
     e = db.scalar(select(Edital).where(Edital.imovel_id == item.id))
+    return montar_detalhe(item, p, a, d, e)
+
+
+def montar_detalhe(item, p, a, d, e):
     aprovado = bool(a and a.citacoes and d and d.status == "aprovado")
     fields = a.campos if aprovado else {}
     price = (
@@ -104,111 +112,116 @@ def detalhe(db, item):
         edital_url=e.url_pdf if e and e.url_pdf and e.status in ("ok", "sem_texto") else None,
         edital_hash=e.documento_hash if e else None,
         alertas=alertas(price, fields, aprovado),
+        risco=avaliar_risco(price, fields, a.citacoes if aprovado else {}, aprovado),
+        aprovado_em=d.aprovado_em if aprovado else None,
+        modelo_llm=a.modelo_llm if aprovado else None,
+        resumo_dossie=d.resumo if aprovado else None,
+        edital_paginas=e.qtd_paginas if e else None,
         aviso=AVISO,
     )
 
 
-def feed(
-    uf="RJ",
-    cidade="",
-    modalidade="",
-    preco_min: float = 0,
-    preco_max: float = 1e12,
-    desconto_min: float | None = None,
-    edital_lido: bool = False,
-    page: int = 1,
-    limit: int = 100,
-):
+def mercado(f: Filtros):
     with session() as db:
         demo = os.getenv("DEMO_MODE", "true").lower() == "true"
         query = (
-            select(Imovel)
+            select(Imovel, Precificacao, AnaliseEdital, Dossie, Edital)
+            .options(defer(Edital.texto_extraido))
             .join(Precificacao, Precificacao.imovel_id == Imovel.id)
-            .where(
-                Imovel.uf == uf.upper(),
-                Imovel.status == "ativo",
-                Imovel.demo == demo,
-                Imovel.avaliacao > 0,
-                Imovel.preco_minimo >= preco_min,
-                Imovel.preco_minimo <= preco_max,
+            .outerjoin(AnaliseEdital, AnaliseEdital.imovel_id == Imovel.id)
+            .outerjoin(Dossie, Dossie.imovel_id == Imovel.id)
+            .outerjoin(Edital, Edital.imovel_id == Imovel.id)
+            .where(Imovel.uf == f.uf, Imovel.status == "ativo", Imovel.demo == demo, Imovel.avaliacao > 0)
+        )
+        for valor, coluna, minimo in (
+            (f.preco_min, Imovel.preco_minimo, True),
+            (f.preco_max, Imovel.preco_minimo, False),
+            (f.area_min, Imovel.area_m2, True),
+            (f.area_max, Imovel.area_m2, False),
+            (None if f.desconto_min is None else f.desconto_min / 100, Precificacao.desconto_liquido, True),
+        ):
+            if valor is not None:
+                query = query.where(coluna >= valor if minimo else coluna <= valor)
+        if f.modalidade:
+            query = query.where(Imovel.modalidade == f.modalidade)
+        if f.financiamento:
+            query = query.where(
+                Imovel.financiamento_caixa.is_(
+                    {"sim": True, "nao": False, "desconhecido": None}[f.financiamento]
+                )
             )
-        )
-        if desconto_min is not None:
-            query = query.where(Precificacao.desconto_liquido >= desconto_min / 100)
-        if cidade.strip():
-            # São poucas cidades distintas por UF; normalização independente do dialeto SQL.
-            nomes = db.scalars(select(Imovel.cidade).where(Imovel.uf == uf.upper()).distinct())
-            correspondencias = [nome for nome in nomes if chave(nome) == chave(cidade)]
-            query = query.where(Imovel.cidade.in_(correspondencias))
-        if modalidade:
-            query = query.where(Imovel.modalidade == modalidade)
-        if edital_lido:
-            query = query.join(Dossie, Dossie.imovel_id == Imovel.id).where(Dossie.status == "aprovado")
-        total = db.scalar(select(func.count()).select_from(query.subquery()))
-        query = (
-            query.order_by(Precificacao.desconto_liquido.desc(), Imovel.id)
-            .offset((page - 1) * limit)
-            .limit(limit)
-        )
-        result = [detalhe(db, i) for i in db.scalars(query)]
-        return [r for r in result if r["analisado"] or not edital_lido], total
+        query = query.order_by(Precificacao.desconto_liquido.desc().nulls_last(), Imovel.id)
+        result = []
+        for i, p, a, d, e in db.execute(query):
+            if any(
+                valor.strip() and chave(getattr(i, campo) or "") != chave(valor)
+                for campo, valor in (("cidade", f.cidade), ("bairro", f.bairro), ("tipo", f.tipo))
+            ):
+                continue
+            r = montar_detalhe(i, p, a, d, e)
+            if (f.edital_lido or f.edital == "aprovado") and not r["analisado"]:
+                continue
+            if f.edital in ("disponivel", "indisponivel") and bool(r["edital_url"]) != (
+                f.edital == "disponivel"
+            ):
+                continue
+            if f.risco and r["risco"]["nivel"] != f.risco:
+                continue
+            result.append(r)
+        return result
+
+
+class FeedFiltros(Filtros):
+    limit: int = Field(default=100, ge=1, le=500)
 
 
 @app.get("/api/imoveis")
-def api_feed(
-    response: Response,
-    uf: str = "RJ",
-    cidade: str = "",
-    modalidade: str = "",
-    preco_min: float = 0,
-    preco_max: float = 1e12,
-    desconto_min: float | None = None,
-    edital_lido: bool = False,
-    page: int = Query(1, ge=1),
-    limit: int = Query(100, ge=1, le=500),
-):
-    rows, total = feed(uf, cidade, modalidade, preco_min, preco_max, desconto_min, edital_lido, page, limit)
-    response.headers["X-Total-Count"] = str(total)
-    return rows
+def api_feed(response: Response, f: Annotated[FeedFiltros, Query()]):
+    rows = mercado(f)
+    response.headers["X-Total-Count"] = str(len(rows))
+    return rows[(f.page - 1) * f.limit : f.page * f.limit]
+
+
+def contexto(request, f):
+    params = f.model_dump(exclude_none=True, exclude={"page"})
+    query = urlencode({k: v for k, v in params.items() if v != "" and v is not False})
+    return dict(
+        **f.model_dump(),
+        aviso=AVISO,
+        demo=os.getenv("DEMO_MODE", "true").lower() == "true",
+        filtros=f,
+        query=query,
+        rota=request.url.path,
+    )
 
 
 @app.get("/")
-def home(
-    request: Request,
-    uf: str = "RJ",
-    cidade: str = "",
-    modalidade: str = "",
-    preco_min: float = 0,
-    preco_max: float = 1e12,
-    desconto_min: str = "",
-    edital_lido: bool = False,
-    page: int = Query(1, ge=1),
-):
-    try:
-        desconto = float(desconto_min) if desconto_min.strip() else None
-    except ValueError:
-        raise HTTPException(422, "Desconto inválido") from None
+def home(request: Request, f: Annotated[Filtros, Query()]):
+    rows = mercado(f)
+    total = len(rows)
     limit = 30
-    rows, total = feed(uf, cidade, modalidade, preco_min, preco_max, desconto, edital_lido, page, limit)
     return templates.TemplateResponse(
         request=request,
         name="feed.html",
-        context={
-            "rows": rows,
-            "aviso": AVISO,
-            "demo": os.getenv("DEMO_MODE", "true").lower() == "true",
-            "uf": uf,
-            "cidade": cidade,
-            "modalidade": modalidade,
-            "preco_min": preco_min,
-            "preco_max": preco_max,
-            "desconto_min": desconto_min,
-            "edital_lido": edital_lido,
-            "page": page,
-            "total": total,
-            "prev_link": request.url.include_query_params(page=page - 1) if page > 1 else None,
-            "next_link": request.url.include_query_params(page=page + 1) if page * limit < total else None,
-        },
+        context=dict(
+            **contexto(request, f),
+            rows=rows[(f.page - 1) * limit : f.page * limit],
+            total=total,
+            prev_link=request.url.include_query_params(page=f.page - 1) if f.page > 1 else None,
+            next_link=request.url.include_query_params(page=f.page + 1) if f.page * limit < total else None,
+        ),
+    )
+
+
+@app.get("/api/dashboard")
+def api_dashboard(f: Annotated[Filtros, Query()]):
+    return resumo(mercado(f))
+
+
+@app.get("/dashboard")
+def dashboard(request: Request, f: Annotated[Filtros, Query()]):
+    return templates.TemplateResponse(
+        request=request, name="dashboard.html", context=dict(**contexto(request, f), m=api_dashboard(f))
     )
 
 
