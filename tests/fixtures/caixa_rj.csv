@@ -1,0 +1,6 @@
+CAIXA;Lista de imóveis demonstrativa
+Dados fictícios;Não são ofertas reais
+Número do imóvel;UF;Cidade;Bairro;Endereço;Preço mínimo;Valor de avaliação;Modalidade de venda;Tipo;Área;Link;Link do edital
+DEMO-001;RJ;NITERÓI;ICARAÍ;Rua fictícia;150.000,00;300.000,00;2º Leilão SFI;Apartamento;65;;
+DEMO-002;RJ;RIO DE JANEIRO;TIJUCA;Rua fictícia;285.000,00;300.000,00;Venda direta online;Apartamento;72;;
+DEMO-003;RJ;SÃO GONÇALO;CENTRO;Rua fictícia;180.000,00;200.000,00;1º Leilão SFI;Casa;80;;
