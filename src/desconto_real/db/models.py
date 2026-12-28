@@ -31,6 +31,7 @@ class Imovel(Base):
     endereco: Mapped[str]
     tipo: Mapped[str]
     area_m2 = mapped_column(Numeric(14, 2), nullable=True)
+    area_base = mapped_column(String(16), nullable=True)
     modalidade: Mapped[str]
     financiamento_caixa = mapped_column(Boolean, nullable=True)
     preco_minimo = mapped_column(Numeric(14, 2))

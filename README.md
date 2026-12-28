@@ -1,4 +1,4 @@
-# Desconto Real — v0.4 Inteligência de Investimentos
+# Desconto Real — v0.5 Avaliação Comparativa
 
 MVP informativo de imóveis da Caixa — desconto líquido estimado, não desconto de vitrine. **Agente propõe; Flow decide; código calcula; humano aprova.** Não executa lances nem recomenda investimentos.
 
@@ -200,3 +200,74 @@ A API `POST /api/imoveis/{numero}/investimento` recebe um JSON de premissas
   da base RJ previamente importada (24/12/2026), 6 cenários à vista/financiados
   e 3 páginas HTML; conferido fechamento em centavos e ordenação de sensibilidade.
   Sem requisições reais à Caixa ou Groq nesta etapa.
+
+## V0.5 — Property Valuation Intelligence
+
+Acesse **Avaliação comparativa** no dossiê ou `GET /imovel/{numero}/avaliacao`.
+A API em `GET /api/imoveis/{numero}/avaliacao` devolve dois benchmarks separados:
+avaliações da Caixa e preços mínimos anunciados na Caixa (estes últimos limitados
+à mesma modalidade de venda). Não são preços de transações de mercado.
+
+- A coluna aditiva `imovel.area_base` (privativa, total, terreno ou nulo) registra
+  a natureza da metragem identificada na descrição oficial. Um campo genérico
+  de área que não coincide com a metragem identificada permanece sem base.
+  Registros anteriores ficam nulos, sem inferência; **execute nova coleta oficial
+  completa** para preencher a coluna. Não é necessário apagar o banco.
+- Comparáveis: mesma UF, município, tipo normalizado e base de área, área positiva
+  no intervalo de ±30%, preço positivo, exclusão do próprio imóvel. Somente ativos
+  no mesmo modo real/demo. Prioridade ao bairro com no mínimo 5 observações;
+  se insuficiente, expande apenas ao município. Até 30 mais próximos em área,
+  desempate por referência; sem amostra suficiente, nenhuma estimativa.
+- Mediana do preço por m² multiplicada pela área do alvo; percentis 25 e 75
+  interpolados linearmente (tipo 7), faixa empírica, não intervalo de confiança.
+  IQR/mediana descreve heterogeneidade. Diferença = 1 - preço (ou custo total
+  estimado) / referência central. Mediana robusta a extremos, sem exclusões
+  automáticas de outliers. Referências distintas não garantem independência.
+- Amostra externa informada manualmente: formulário CSV separado por ponto e
+  vírgula ou `POST /api/imoveis/{numero}/avaliacao` com JSON de até 500 registros.
+  Fonte obrigatória `externo_anuncio` ou `externo_transacao`, nunca misturadas
+  no mesmo cálculo, observações dos últimos 365 dias (inclusive), sem acesso
+  automático a portais, verificação independente ou persistência.
+
+Exemplo de estrutura JSON (dados fictícios; mínimo de 5 comparáveis elegíveis
+para emitir estimativa):
+
+```json
+{
+  "fonte": "externo_anuncio",
+  "comparaveis": [
+    {
+      "referencia": "referencia-ficticia-1",
+      "uf": "RJ",
+      "cidade": "Niterói",
+      "bairro": "Icaraí",
+      "tipo": "Apartamento",
+      "area_base": "privativa",
+      "area_m2": "80.00",
+      "preco": "450000.00",
+      "data_observacao": "2026-12-24"
+    }
+  ]
+}
+```
+
+Cabeçalho do CSV: `referencia;uf;cidade;bairro;tipo;area_base;area_m2;preco;data_observacao`.
+Números com ponto decimal, datas ISO AAAA-MM-DD, referências únicas. Dados
+externos não verificados; não fornecer informação pessoal desnecessária.
+Valores Decimal serializados como strings nas novas APIs. O botão de uso
+na simulação V0.4 exige ação explícita e conserva o preço como hipótese;
+não modifica o score de risco nem a avaliação Caixa.
+
+**Limitações:** não controla andar, conservação, vagas, amenidades, ocupação,
+data original da avaliação ou efeito temporal nos preços. Apenas um benchmark
+estatístico exploratório, não AVM calibrado nem laudo de avaliação. Não há
+integração automática com dados externos. CrewAI nativo preservado.
+
+Validação: 45 testes aprovados e Ruff OK. Nova importação offline do CSV RJ
+de 24/12/2026: 5.045 imóveis, 4.967 com área privativa, 77 de terreno e um
+sem base identificada. 120 benchmarks nos 60 imóveis de Niterói:
+37 referências de avaliação Caixa disponíveis, 23 insuficientes; 29
+referências de preço mínimo disponíveis, 31 insuficientes. Conferidos
+percentis, tamanho da amostra, ausência do próprio imóvel e base da área;
+páginas HTML com e sem estimativa verificadas. Dados externos testados com
+amostras sintéticas, sem chamadas reais à Caixa/Groq/portais nesta etapa.

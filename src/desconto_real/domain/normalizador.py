@@ -41,7 +41,7 @@ def desconto(preco, avaliacao):
     return float(1 - preco / avaliacao) if preco is not None and avaliacao and avaliacao > 0 else None
 
 
-def tipo_area_descricao(descricao):
+def tipo_area_detalhada(descricao):
     """Campos textuais da Caixa usam ponto decimal, não o formato dos preços."""
     tipo = descricao.split(",", 1)[0].strip() if descricao else ""
     areas = {}
@@ -58,7 +58,16 @@ def tipo_area_descricao(descricao):
         if chave(tipo) == "terreno"
         else ("privativa", "total", "do terreno")
     )
-    area = next((areas[k] for k in prioridade if k in areas), None)
+    base = next((k for k in prioridade if k in areas), None)
+    return (
+        tipo,
+        areas.get(base),
+        {"do terreno": "terreno", "privativa": "privativa", "total": "total"}.get(base),
+    )
+
+
+def tipo_area_descricao(descricao):
+    tipo, area, _ = tipo_area_detalhada(descricao)
     return tipo, area
 
 

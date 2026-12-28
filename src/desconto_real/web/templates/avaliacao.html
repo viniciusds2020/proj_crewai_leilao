@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% block content %}
+<a href="/imovel/{{r.imovel.numero_caixa}}" class="text-emerald-800">← Voltar ao dossiê</a>
+<h1 class="text-3xl font-bold mt-3">Avaliação comparativa</h1>
+<p class="text-slate-600 mt-1">{{r.imovel.cidade}} · {{r.imovel.bairro}} · {{r.imovel.tipo or "Tipo não informado"}}{% if r.imovel.demo %} · DEMONSTRAÇÃO{% endif %}</p>
+<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mt-6">
+{% for label, valor in [("Preço mínimo",r.imovel.preco_minimo|moeda),("Avaliação individual Caixa",r.imovel.avaliacao|moeda),("Custo de aquisição estimado",r.custo_total|moeda),("Área de referência", (r.imovel.area_m2|string + " m² · " + (r.imovel.area_base or "base desconhecida")) if r.imovel.area_m2 else "Não informada")] %}
+<section class="bg-white border rounded-xl p-4"><p class="text-sm text-slate-600">{{label}}</p><p class="font-semibold text-xl mt-1">{{valor}}</p></section>
+{% endfor %}</div>
+<p class="text-sm text-slate-600 mt-4">Só comparamos imóveis do mesmo tipo, município, base de metragem e área entre 70% e 130% da área do imóvel. Preferimos o bairro com pelo menos cinco referências; caso contrário, usamos o município. Até 30 imóveis mais próximos em área. Preços mínimos Caixa também exigem a mesma modalidade de venda.</p>
+{% for b in r.benchmarks %}
+<section class="bg-white border rounded-xl p-5 mt-5">
+<div class="flex flex-wrap items-start justify-between gap-2"><h2 class="text-xl font-semibold">{{b.rotulo_fonte}}</h2>{% if b.status=="disponivel" %}<span class="text-sm bg-emerald-50 text-emerald-800 px-3 py-1 rounded">{{b.amostra}} comparáveis · {{b.escopo}}</span>{% else %}<span class="text-sm bg-amber-50 text-amber-900 px-3 py-1 rounded">Sem estimativa</span>{% endif %}</div>
+{% if b.fonte.startswith("externo_") %}<p class="text-sm text-amber-900 mt-2">Dados declarados pelo usuário, não verificados. Observações dos últimos 365 dias; sem busca externa automática.</p>{% elif b.fonte=="caixa_avaliacao" %}<p class="text-sm text-slate-600 mt-2">Referência de avaliações do banco, não de vendas efetivadas.</p>{% else %}<p class="text-sm text-slate-600 mt-2">Referência de preços mínimos da modalidade, não de preços efetivados.</p>{% endif %}
+<p class="text-sm text-slate-600 mt-2">{{b.candidatos_bairro}} elegíveis no bairro · {{b.candidatos_cidade}} no município.</p>
+{% if b.status=="disponivel" %}
+<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
+{% for label, valor in [("Mediana por m²",b.mediana_m2|moeda),("Referência central",b.referencia_central|moeda),("Dispersão IQR / mediana",b.dispersao_iqr|pct),("Faixa P25–P75",(b.faixa_inferior|moeda)+" – "+(b.faixa_superior|moeda)),("Diferença do preço mínimo",b.diferenca_preco_minimo|pct),("Diferença do custo total",b.diferenca_custo_total|pct)] %}
+<div class="bg-slate-50 rounded-lg p-3"><p class="text-xs text-slate-600">{{label}}</p><p class="font-semibold text-lg mt-1">{{valor}}</p></div>
+{% endfor %}</div>
+<p class="text-xs text-slate-600 mt-3">Diferença positiva = preço ou custo abaixo da referência; negativa = acima. Dispersão mede heterogeneidade da amostra. P25–P75 não é intervalo de confiança.</p>
+<details class="mt-4"><summary class="font-semibold cursor-pointer text-emerald-800">Conferir imóveis comparáveis</summary>
+<div class="overflow-x-auto mt-3"><table class="w-full text-sm"><thead class="bg-slate-100"><tr>{% for label in ["Referência","Bairro","Área (m²)","Preço observado","R$/m²","Data"] %}<th class="p-2 text-right first:text-left">{{label}}</th>{% endfor %}</tr></thead><tbody>
+{% for c in b.comparaveis %}<tr class="border-b"><td class="p-2 break-all">{% if b.fonte.startswith("caixa_") %}<a class="text-emerald-800" href="/imovel/{{c.referencia|urlencode}}">{{c.referencia}}</a>{% else %}{{c.referencia}}{% endif %}</td><td class="p-2 text-right">{{c.bairro}}</td><td class="p-2 text-right">{{c.area_m2}}</td><td class="p-2 text-right">{{c.preco|moeda}}</td><td class="p-2 text-right">{{c.preco_m2|moeda}}</td><td class="p-2 text-right">{{c.data_observacao if b.fonte.startswith("externo_") else c.data_coleta or "—"}}</td></tr>{% endfor %}</tbody></table></div>
+<p class="text-xs text-slate-600 mt-2">Data Caixa = data de ingestão, não data de avaliação. Referências distintas não garantem observações independentes.</p></details>
+{% if b.referencia_central > 0 and b.referencia_central <= 1000000000 %}
+<a href="/imovel/{{r.imovel.numero_caixa}}/investimento?preco_revenda={{b.referencia_central}}" class="inline-block border border-emerald-700 text-emerald-800 font-semibold px-4 py-2 rounded-lg mt-4">Usar referência como hipótese na simulação</a>
+{% endif %}
+{% else %}<p class="mt-4 text-amber-900">{{b.motivo}}</p>{% endif %}
+</section>
+{% endfor %}
+<section class="bg-white border rounded-xl p-5 mt-6">
+<h2 class="text-xl font-semibold">Comparáveis externos</h2>
+<p class="text-sm text-slate-600 mt-2">Cole dados que você coletou de fontes autorizadas. Separe anúncios de transações; a análise não salva nem consulta essas referências externamente. Use ponto decimal e datas AAAA-MM-DD.</p>
+{% if erro %}<p role="alert" class="bg-red-50 text-red-900 border border-red-200 rounded p-3 mt-3">{{erro}}</p>{% endif %}
+<form class="space-y-3 mt-4" method="post" action="/imovel/{{r.imovel.numero_caixa}}/avaliacao">
+<label class="block text-sm">Tipo de fonte<select name="fonte" class="block border rounded p-2 mt-1"><option value="externo_anuncio">Anúncios externos</option><option value="externo_transacao" {% if fonte_externa=="externo_transacao" %}selected{% endif %}>Transações externas</option></select></label>
+<label class="block text-sm">CSV separado por ponto e vírgula<textarea name="amostra" rows="6" maxlength="200000" required class="block w-full border rounded p-3 font-mono text-xs mt-1" placeholder="referencia;uf;cidade;bairro;tipo;area_base;area_m2;preco;data_observacao">{{amostra_csv or ""}}</textarea></label>
+<p class="text-xs text-slate-600 break-all">Cabeçalho: referencia;uf;cidade;bairro;tipo;area_base;area_m2;preco;data_observacao. Bases admitidas: privativa, total e terreno. Máximo de 500 linhas.</p>
+<button class="bg-emerald-700 text-white rounded-lg px-4 py-2 font-semibold">Analisar amostra externa</button>
+</form></section>
+<p class="text-sm text-slate-600 mt-4">Benchmark exploratório, não laudo. Não controla estado de conservação, andar, vagas, ocupação, data original de avaliação ou amenidades. Nenhum benchmark altera o score jurídico ou preço de revenda automaticamente.</p>
+{% endblock %}

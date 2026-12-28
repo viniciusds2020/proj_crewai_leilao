@@ -13,7 +13,7 @@ from desconto_real.domain.normalizador import (
     dinheiro,
     financiamento_caixa,
     modalidade,
-    tipo_area_descricao,
+    tipo_area_detalhada,
 )
 from desconto_real.tools.caixa_http import baixar, validar_url
 
@@ -62,7 +62,11 @@ def parse_csv(raw, uf):
         row_uf = get("uf") or uf
         if row_uf.upper() != uf:
             raise ValueError("UF divergente")
-        tipo_desc, area_desc = tipo_area_descricao(get("descricao"))
+        tipo_desc, area_desc, base_desc = tipo_area_detalhada(get("descricao"))
+        area_coluna = dinheiro(get("area", "aream2"))
+        area = area_coluna or area_desc
+        # Coluna genérica não identifica a natureza da metragem.
+        base = base_desc if area is not None and area == area_desc else None
         result.append(
             dict(
                 numero_caixa=numero,
@@ -71,7 +75,8 @@ def parse_csv(raw, uf):
                 bairro=get("bairro").title(),
                 endereco=get("endereco"),
                 tipo=get("tipo") or tipo_desc,
-                area_m2=dinheiro(get("area", "aream2")) or area_desc,
+                area_m2=area,
+                area_base=base,
                 financiamento_caixa=financiamento_caixa(get("financiamento")),
                 modalidade=modalidade(get("modalidadedevenda", "modalidade")),
                 preco_minimo=preco,
