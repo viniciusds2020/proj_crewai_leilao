@@ -90,7 +90,7 @@ def detalhe(db, item):
     if link.scheme != "https" or not (
         link.hostname == "caixa.gov.br" or (link.hostname or "").endswith(".caixa.gov.br")
     ):
-        info["url_origem"] = "https://venda-imoveis.caixa.gov.br/listaweb/"
+        info["url_origem"] = "https://venda-imoveis.caixa.gov.br/sistema/busca-imovel.asp"
     return dict(
         imovel=info,
         precificacao=price,

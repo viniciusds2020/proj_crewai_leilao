@@ -34,9 +34,21 @@ CrewAI e crewai-tools 1.15.56 (PyPI, 28/12/2026), provider Groq via extra litell
 
 ## Fontes e validação
 
-- Caixa: https://venda-imoveis.caixa.gov.br/listaweb/ — tentativa em 28/12/2026 bloqueada/inacessível no ambiente de verificação. URL presumida e configurável: https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_{uf}.csv. **Não confirmada em fonte viva**. Fixture latin-1, separador ;, preâmbulo e três imóveis fictícios. Antes de produção confirme a URL e o esquema. Para dados oficiais mude DEMO_MODE=false. Em falha real, a execução é registrada como falha, não substitui nem encerra registros reais. Cache bruto por SHA-256; nunca mistura demonstração com produção.
+- Caixa: página oficial de busca (https://venda-imoveis.caixa.gov.br/sistema/busca-imovel.asp) e lista completa por UF (https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp). Em 28/12/2026 a página de download abriu no navegador, oferecendo o seletor `cmb_estado` (RJ, demais UFs e Todos) e botão Próximo, sem dados pessoais; o download do arquivo e seu conteúdo não puderam ser confirmados. URL direta presumida, configurável em CAIXA_CSV_URL: https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_{uf}.csv. **Ainda não confirmada em download real**. A fixture latin-1 usa separador ;, preâmbulo e três imóveis fictícios; confirme o esquema real antes de produção. Com DEMO_MODE=false, indique CAIXA_CSV_FILE para importação manual, ou deixe vazio para download direto. Em falha real, a execução registra falha, não substitui nem encerra registros reais. Cache bruto SHA-256; demonstração separada de produção.
 - Editais: apenas PDF HTTPS diretamente em caixa.gov.br, sem redirecionamentos. Sem URL ou texto extraível, indisponível; não faz OCR nem scraping de agregadores. Leiloeiros externos exigem futura validação de procedência e allowlist; não habilitados neste MVP. Fixture textual de edital fictício: tests/fixtures/edital_demo.txt. Sem armazenar texto integral de documentos reais, apenas citações extraídas (revisor deve remover/rejeitar dados pessoais).
 - ITBI: alíquotas municipais não verificadas nesta sessão. Usa provisão padrão de 3% para todas as cidades (estimativa, não regra tributária). Edite config/itbi.json com alíquotas confirmadas pela autoridade municipal, por exemplo {"Cidade": 0.03}. Não é parecer jurídico ou tributário.
+
+### Importar CSV oficial baixado manualmente
+
+1. Abra a [lista completa da Caixa](https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp), escolha RJ e salve o CSV completo.
+2. Copie para `data/Lista_imoveis_RJ.csv`. Em `.env`, defina:
+
+```dotenv
+DEMO_MODE=false
+CAIXA_CSV_FILE=data/Lista_imoveis_{uf}.csv
+```
+
+3. Execute `python -m desconto_real.main coletar --uf RJ`. O Flow usa as mesmas validações, hash, upsert e precificação da integração automática. Use somente o CSV oficial **completo e atualizado** da UF; arquivos parciais podem encerrar imóveis ausentes. Não agende importação manual sem atualizar o CSV. Para voltar ao download automático, esvazie CAIXA_CSV_FILE. O formulário de busca é somente fonte de consulta individual, não automatizamos CPF, telefone ou consentimento.
 
 ## Groq
 

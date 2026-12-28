@@ -2,6 +2,7 @@ import csv
 import hashlib
 import io
 import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -13,6 +14,8 @@ from desconto_real.domain.normalizador import chave, desconto, dinheiro, modalid
 UFS = set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split())
 FIXTURE = settings.ROOT / "tests/fixtures/caixa_rj.csv"
 UA = "DescontoReal-MVP/0.1 (coleta informativa; uma vez ao dia)"
+CAIXA_BUSCA_URL = "https://venda-imoveis.caixa.gov.br/sistema/busca-imovel.asp"
+CAIXA_DOWNLOAD_URL = "https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp"
 
 
 def parse_csv(raw, uf):
@@ -82,6 +85,10 @@ def coletar_csv(uf):
         if uf != "RJ":
             raise ValueError("Fixture disponível apenas para RJ")
         raw, url = FIXTURE.read_bytes(), "fixture:caixa_rj.csv"
+    elif arquivo := os.getenv("CAIXA_CSV_FILE", "").strip():
+        arquivo = Path(arquivo.format(uf=uf))
+        raw = arquivo.read_bytes()
+        url = f"{CAIXA_DOWNLOAD_URL}#importacao-manual-{uf}"
     else:
         url = os.getenv(
             "CAIXA_CSV_URL", "https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_{uf}.csv"
@@ -98,6 +105,8 @@ def coletar_csv(uf):
         raw = response.content
     hash_arquivo = hashlib.sha256(raw).hexdigest()
     rows = parse_csv(raw, uf)
+    if not demo and any(row["numero_caixa"].startswith("DEMO-") for row in rows):
+        raise ValueError("Fixture demonstrativa não pode ser importada como fonte oficial")
     cache = settings.DATA / "csv"
     cache.mkdir(parents=True, exist_ok=True)
     (cache / f"{hash_arquivo}.csv").write_bytes(raw)
