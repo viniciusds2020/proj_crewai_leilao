@@ -11,6 +11,7 @@ def test_parser():
     rows = parse_csv(FIX.read_bytes(), "RJ")
     assert rows[0]["cidade"] == "Niterói"
     assert rows[0]["desconto_vitrine"] == 0.5
+    assert rows[0]["area_base"] is None
 
 
 def test_coleta(tmp_path, monkeypatch):
@@ -57,9 +58,11 @@ def test_layout_real_caixa():
     casa, terreno = parse_csv(raw, "RJ")
     assert casa["tipo"] == "Casa"
     assert casa["area_m2"] == Decimal("58.46")
+    assert casa["area_base"] == "privativa"
     assert casa["financiamento_caixa"] is False
     assert casa["modalidade"] == "leilão SFI - edital único"
     assert terreno["area_m2"] == Decimal("371.25")
+    assert terreno["area_base"] == "terreno"
     assert terreno["financiamento_caixa"] is True
 
 

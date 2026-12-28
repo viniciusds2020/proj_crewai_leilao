@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
@@ -30,6 +30,7 @@ from desconto_real.db.models import (
 )
 from desconto_real.db.repository import session, upsert
 from desconto_real.domain.alertas import alertas
+from desconto_real.domain.avaliacao import AmostraExterna, estimar, ler_amostra_csv
 from desconto_real.domain.investimento import PremissasInvestimento, simular_investimento
 from desconto_real.domain.normalizador import chave
 from desconto_real.domain.precificador import precificar
@@ -331,6 +332,103 @@ def investimento_html(request: Request, numero: str, dados: Annotated[PremissasI
     r = investimento(numero, dados)
     return templates.TemplateResponse(
         request=request, name="investimento.html", context={"r": r, "aviso": AVISO}
+    )
+
+
+def avaliacao(numero, externos=None):
+    with session() as db:
+        item = buscar(db, numero)
+        demo = os.getenv("DEMO_MODE", "true").lower() == "true"
+        if item.demo != demo:
+            raise HTTPException(404, "Imóvel não encontrado neste modo")
+        r = detalhe(db, item)
+        alvo = r["imovel"]
+        candidatos = []
+        if item.area_m2 and item.area_m2 > 0 and item.area_base:
+            query = select(Imovel).where(
+                Imovel.uf == item.uf,
+                Imovel.demo == demo,
+                Imovel.status == "ativo",
+                Imovel.id != item.id,
+                Imovel.area_base == item.area_base,
+                Imovel.area_m2 >= item.area_m2 * Decimal(".70"),
+                Imovel.area_m2 <= item.area_m2 * Decimal("1.30"),
+            )
+            for i in db.scalars(query):
+                candidatos.append(
+                    dict(
+                        referencia=i.numero_caixa,
+                        uf=i.uf,
+                        cidade=i.cidade,
+                        bairro=i.bairro,
+                        tipo=i.tipo,
+                        area_base=i.area_base,
+                        area_m2=i.area_m2,
+                        avaliacao=i.avaliacao,
+                        preco_minimo=i.preco_minimo,
+                        modalidade=i.modalidade,
+                        data_coleta=i.ultima_coleta.date() if i.ultima_coleta else None,
+                    )
+                )
+        custo = r["precificacao"]["custo_total"]
+        benchmarks = [
+            estimar(alvo, [{**c, "preco": c[campo]} for c in candidatos], fonte, custo)
+            for fonte, campo in (("caixa_avaliacao", "avaliacao"), ("caixa_preco_minimo", "preco_minimo"))
+        ]
+        if externos is not None:
+            benchmarks.append(
+                estimar(alvo, [c.model_dump() for c in externos.comparaveis], externos.fonte, custo)
+            )
+        return dict(
+            imovel=alvo,
+            custo_total=custo,
+            benchmarks=benchmarks,
+            risco=r["risco"],
+            edital_aprovado=r["analisado"],
+        )
+
+
+@app.get("/api/imoveis/{numero}/avaliacao")
+def api_avaliacao(numero: str):
+    return JSONResponse(jsonable_encoder(avaliacao(numero), custom_encoder={Decimal: str}))
+
+
+@app.post("/api/imoveis/{numero}/avaliacao")
+def api_avaliacao_externa(numero: str, dados: AmostraExterna):
+    return JSONResponse(jsonable_encoder(avaliacao(numero, dados), custom_encoder={Decimal: str}))
+
+
+@app.get("/imovel/{numero}/avaliacao", response_class=HTMLResponse)
+def avaliacao_html(request: Request, numero: str):
+    return templates.TemplateResponse(
+        request=request, name="avaliacao.html", context={"r": avaliacao(numero), "aviso": AVISO}
+    )
+
+
+@app.post("/imovel/{numero}/avaliacao", response_class=HTMLResponse)
+def avaliacao_externa_html(
+    request: Request,
+    numero: str,
+    fonte: Annotated[str, Form()],
+    amostra: Annotated[str, Form(max_length=200_000)],
+):
+    erro = None
+    dados = None
+    try:
+        dados = ler_amostra_csv(fonte, amostra)
+    except ValueError:
+        erro = "CSV inválido: confira cabeçalho, formato decimal, datas ISO, referências únicas e limite de 500 linhas."
+    return templates.TemplateResponse(
+        request=request,
+        name="avaliacao.html",
+        status_code=422 if erro else 200,
+        context={
+            "r": avaliacao(numero, dados),
+            "aviso": AVISO,
+            "erro": erro,
+            "fonte_externa": fonte,
+            "amostra_csv": amostra,
+        },
     )
 
 

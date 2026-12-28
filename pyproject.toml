@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "desconto-real"
-version = "0.4.0"
+version = "0.5.0"
 requires-python = ">=3.11,<3.14"
 dependencies = [
  "crewai[litellm]==1.15.56", "crewai-tools==1.15.56", "groq",
  "fastapi", "uvicorn", "sqlalchemy>=2,<3", "pydantic>=2,<3",
- "httpx", "pypdf", "apscheduler>=3,<4", "jinja2", "python-dotenv", "pyyaml", "psycopg[binary]"
+ "httpx", "pypdf", "apscheduler>=3,<4", "jinja2", "python-multipart", "python-dotenv", "pyyaml", "psycopg[binary]"
 ]
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]

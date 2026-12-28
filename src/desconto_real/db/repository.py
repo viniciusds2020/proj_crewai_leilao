@@ -19,7 +19,7 @@ def engine(url):
     # Migração aditiva para instalações da versão anterior, sem apagar histórico.
     with e.begin() as conn:
         additions = {
-            "imovel": {"financiamento_caixa": "BOOLEAN"},
+            "imovel": {"financiamento_caixa": "BOOLEAN", "area_base": "VARCHAR(16)"},
             "chamada_llm": {"entrada_real": "NUMERIC(14, 0)", "saida_real": "NUMERIC(14, 0)"},
             "edital": {
                 "documento_hash": "VARCHAR(64)",
