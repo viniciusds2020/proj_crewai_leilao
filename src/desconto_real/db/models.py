@@ -32,6 +32,7 @@ class Imovel(Base):
     tipo: Mapped[str]
     area_m2 = mapped_column(Numeric(14, 2), nullable=True)
     modalidade: Mapped[str]
+    financiamento_caixa = mapped_column(Boolean, nullable=True)
     preco_minimo = mapped_column(Numeric(14, 2))
     avaliacao = mapped_column(Numeric(14, 2), nullable=True)
     desconto_vitrine = mapped_column(Float, nullable=True)
@@ -63,6 +64,10 @@ class Edital(Base):
     texto_extraido = mapped_column(JSON, default=list)
     status: Mapped[str]
     baixado_em = mapped_column(DateTime(timezone=True), default=now)
+    documento_hash = mapped_column(String(64), nullable=True)
+    origem_detalhe = mapped_column(Text, nullable=True)
+    cache_hit = mapped_column(Boolean, nullable=True)
+    qtd_paginas = mapped_column(Numeric(8, 0), nullable=True)
 
 
 class AnaliseEdital(Base):
@@ -114,6 +119,23 @@ class ExecucaoFlow(Base):
     erro = mapped_column(Text, nullable=True)
 
 
+class EventoEdital(Base):
+    __tablename__ = "evento_edital"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    execucao_id = mapped_column(ForeignKey("execucao_flow.id"), index=True)
+    imovel_id = mapped_column(ForeignKey("imovel.id"))
+    origem_detalhe = mapped_column(Text, nullable=True)
+    url_pdf = mapped_column(Text, nullable=True)
+    documento_hash = mapped_column(String(64), nullable=True)
+    status: Mapped[str]
+    cache_hit: Mapped[bool] = mapped_column(default=False)
+    qtd_paginas: Mapped[int] = mapped_column(default=0)
+    bytes_pdf: Mapped[int] = mapped_column(default=0)
+    latencia: Mapped[float]
+    erro = mapped_column(Text, nullable=True)
+    criada_em = mapped_column(DateTime(timezone=True), default=now)
+
+
 class ChamadaLLM(Base):
     __tablename__ = "chamada_llm"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -121,6 +143,8 @@ class ChamadaLLM(Base):
     modelo: Mapped[str]
     entrada: Mapped[int]
     saida: Mapped[int]
+    entrada_real = mapped_column(Numeric(14, 0), nullable=True)
+    saida_real = mapped_column(Numeric(14, 0), nullable=True)
     latencia: Mapped[float]
     sucesso: Mapped[bool]
     erro = mapped_column(Text, nullable=True)

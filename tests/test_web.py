@@ -16,6 +16,10 @@ def test_e2e(monkeypatch, tmp_path):
     c = TestClient(app)
     rows = c.get("/api/imoveis").json()
     assert len(rows) == 3
+    pag = c.get("/api/imoveis", params={"limit": 1, "page": 2})
+    assert pag.headers["X-Total-Count"] == "3"
+    assert len(pag.json()) == 1
+    assert c.get("/api/imoveis", params={"cidade": "NITEROI"}).json()[0]["imovel"]["cidade"] == "Niterói"
     assert rows[0]["imovel"]["numero_caixa"] == "DEMO-001"
     assert rows[-1]["precificacao"]["desconto_liquido"] < 0
     assert not rows[0]["analisado"]

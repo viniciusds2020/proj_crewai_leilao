@@ -1,4 +1,4 @@
-# Desconto Real
+# Desconto Real — v0.2 Inteligência Documental
 
 MVP informativo de imóveis da Caixa — desconto líquido estimado, não desconto de vitrine. **Agente propõe; Flow decide; código calcula; humano aprova.** Não executa lances nem recomenda investimentos.
 
@@ -22,7 +22,9 @@ Docker (um serviço): `cp .env.example .env`, configure o token, `docker compose
 flowchart TD
   A[Coletar CSV e upsert] --> B[Normalizar]
   B --> C{Router determinístico}
-  C -->|15% ou mais, até teto| D[Crew lê edital com citações]
+  C -->|15% ou mais, até teto| X[Busca restrita do PDF oficial]
+  X --> Y[Cache local e SHA-256]
+  Y --> D[Crew lê edital com citações]
   C -->|Abaixo de 15% ou avaliação inválida| E[Precificar em código]
   D --> E
   E --> F[Feed estimado e rascunhos]
@@ -34,8 +36,8 @@ CrewAI e crewai-tools 1.15.56 (PyPI, 28/12/2026), provider Groq via extra litell
 
 ## Fontes e validação
 
-- Caixa: página oficial de busca (https://venda-imoveis.caixa.gov.br/sistema/busca-imovel.asp) e lista completa por UF (https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp). Em 28/12/2026 a página de download abriu no navegador, oferecendo o seletor `cmb_estado` (RJ, demais UFs e Todos) e botão Próximo, sem dados pessoais; o download do arquivo e seu conteúdo não puderam ser confirmados. URL direta presumida, configurável em CAIXA_CSV_URL: https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_{uf}.csv. **Ainda não confirmada em download real**. A fixture latin-1 usa separador ;, preâmbulo e três imóveis fictícios; confirme o esquema real antes de produção. Com DEMO_MODE=false, indique CAIXA_CSV_FILE para importação manual, ou deixe vazio para download direto. Em falha real, a execução registra falha, não substitui nem encerra registros reais. Cache bruto SHA-256; demonstração separada de produção.
-- Editais: apenas PDF HTTPS diretamente em caixa.gov.br, sem redirecionamentos. Sem URL ou texto extraível, indisponível; não faz OCR nem scraping de agregadores. Leiloeiros externos exigem futura validação de procedência e allowlist; não habilitados neste MVP. Fixture textual de edital fictício: tests/fixtures/edital_demo.txt. Sem armazenar texto integral de documentos reais, apenas citações extraídas (revisor deve remover/rejeitar dados pessoais).
+- Caixa: página oficial de busca (https://venda-imoveis.caixa.gov.br/sistema/busca-imovel.asp) e lista completa por UF (https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp). Em 28/12/2026 a página de download abriu no navegador, oferecendo o seletor `cmb_estado` (RJ, demais UFs e Todos) e botão Próximo, sem dados pessoais; o download do arquivo e seu conteúdo não puderam ser confirmados. URL direta presumida, configurável em CAIXA_CSV_URL: https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_{uf}.csv. **Download automatizado implementado e testado com mock, mas não confirmado em produção:** tentativa direta no navegador Brave em 28/12/2026 retornou ERR_BLOCKED_BY_CLIENT. Nenhum bloqueio foi contornado. O CSV oficial fornecido pelo usuário (gerado em 24/12/2026) foi validado em importação manual: 5.045 registros únicos, 41 cidades, latin-1, separador ;, cabeçalho de 12 colunas. A fixture sintética preserva o formato sem publicar o arquivo original. Com DEMO_MODE=false, indique CAIXA_CSV_FILE para importação manual, ou deixe vazio para download direto. Em falha real, a execução registra falha, não substitui nem encerra registros reais. Cache bruto SHA-256; demonstração separada de produção.
+- Editais: descoberta do link público na página oficial do imóvel, validada em 28/12/2026 no navegador para um imóvel do CSV do RJ. O botão 'Baixar edital e anexos' usa o atributo onclick ExibeDoc('/editais/...PDF'); ao clicar, abriu um PDF em https://venda-imoveis.caixa.gov.br/editais/. O parser só aceita links rotulados como edital no host oficial, path /editais/ e extensão PDF; nunca executa JavaScript. PDF via HTTPS caixa.gov.br, sem redirects, até 15 MB/200 páginas. Sem URL ou texto extraível, indisponível/sem_texto. Não faz OCR nem scraping de agregadores. Leiloeiros externos ainda desabilitados. Cache binário local optativo; texto integral não armazenado no banco.
 - ITBI: alíquotas municipais não verificadas nesta sessão. Usa provisão padrão de 3% para todas as cidades (estimativa, não regra tributária). Edite config/itbi.json com alíquotas confirmadas pela autoridade municipal, por exemplo {"Cidade": 0.03}. Não é parecer jurídico ou tributário.
 
 ### Importar CSV oficial baixado manualmente
@@ -48,7 +50,7 @@ DEMO_MODE=false
 CAIXA_CSV_FILE=data/Lista_imoveis_{uf}.csv
 ```
 
-3. Execute `python -m desconto_real.main coletar --uf RJ`. O Flow usa as mesmas validações, hash, upsert e precificação da integração automática. Use somente o CSV oficial **completo e atualizado** da UF; arquivos parciais podem encerrar imóveis ausentes. Não agende importação manual sem atualizar o CSV. Para voltar ao download automático, esvazie CAIXA_CSV_FILE. O formulário de busca é somente fonte de consulta individual, não automatizamos CPF, telefone ou consentimento.
+3. Execute `python -m desconto_real.main coletar --uf RJ`. O Flow usa as mesmas validações, hash, upsert e precificação da integração automática. Use somente o CSV oficial **completo e atualizado** da UF; arquivos parciais podem encerrar imóveis ausentes. Não agende importação manual sem atualizar o CSV. Para voltar ao download automático, esvazie CAIXA_CSV_FILE. O formulário de busca é somente fonte de consulta individual, não automatizamos CPF, telefone ou consentimento. O CSV oficial contém links para páginas de imóvel, mas não URLs diretas de editais. A V0.2 descobre PDFs via links oficiais, com teto de candidatos. Sem PDF/texto não há análise jurídica. Para testar o CSV offline, configure EDITAL_DESCOBERTA_ENABLED=false. Tipo e áreas são interpretados da descrição (privativa, depois total/terreno para construções; terreno prioriza área do lote), com zero tratado como desconhecido. Financiamento é informação da lista Caixa, separada da confirmação em edital. A modalidade edital único é preservada sem inferir número do leilão.
 
 ## Groq
 
@@ -67,17 +69,37 @@ LLM_TEMPERATURE_EXTRACAO=0.1
 LLM_TEMPERATURE_REDACAO=0.3
 ```
 
-Leitor forte, sintetizador rápido. Chunks por página, citações literais verificadas contra o texto, campos contraditórios descartados. Validação literal não comprova por si só significado jurídico: revisão humana obrigatória. Resumo LLM restrito ao admin. Cache SHA-256 de modelo + papel + versão de prompt + contexto; sem chaves nos logs. Guard de chamadas serializadas, janela móvel de 60s, reserva conservadora de caracteres/3 + 400 + max_tokens, limita entrada+saída antes da chamada, inclui retries. Estimativa não é contabilidade exata de tokens; nenhum teste usa Groq real. Retry exponencial com jitter apenas 429/5xx/timeout e Retry-After numérico, no máximo 3 tentativas; até 2 tentativas de schema. Verifique limites e preços da conta em https://console.groq.com/docs/rate-limits e https://groq.com/pricing/; free tier pode mudar. Produção exige validação de consumo, privacidade, tratamento de editais e limites reais.
+Leitor forte, sintetizador rápido. Chunks por página, citações literais verificadas contra o texto, campos contraditórios descartados. Em edital compartilhado, só aceita citação com identificador do imóvel alvo ou aplicação explícita a todos os imóveis, sem exceções identificadas. Mascaramento básico de CPFs, CNPJs, telefones e e-mails antes da Crew; não garante anonimização (por exemplo nomes livres). Requer revisão de privacidade antes de habilitar Groq real. Cache de prompt separado por imóvel. Validação literal não comprova por si só significado jurídico: revisão humana obrigatória. Resumo LLM restrito ao admin. Cache SHA-256 de modelo + papel + versão de prompt + contexto; sem chaves nos logs. Guard de chamadas serializadas, janela móvel de 60s, reserva conservadora de caracteres/3 + 400 + max_tokens, limita entrada+saída antes da chamada, inclui retries. Estimativa conservadora não é contabilidade exata; tokens reais são registrados quando a API fornece métricas, sem logs de prompts. Nenhum teste usa Groq real. Retry exponencial com jitter apenas 429/5xx/timeout e Retry-After numérico, no máximo 3 tentativas; até 2 tentativas de schema. Verifique limites e preços da conta em https://console.groq.com/docs/rate-limits e https://groq.com/pricing/; free tier pode mudar. Produção exige validação de consumo, privacidade, tratamento de editais e limites reais.
+
+## V0.2 — descoberta, cache e observabilidade
+
+```dotenv
+DEMO_MODE=false
+CAIXA_CSV_FILE=
+CAIXA_INTERVALO_SEGUNDOS=1
+EDITAL_DESCOBERTA_ENABLED=true
+EDITAL_CACHE_TTL_SEGUNDOS=86400
+EDITAL_CACHE_DIR=data/editais
+MAX_CANDIDATOS=20
+COLETA_HORA=8
+COLETA_MINUTO=0
+```
+
+Apenas o Flow consulta a fonte: HTTP com limite de bytes, intervalo entre requisições, sem redirects; Crew recebe texto em memória. Os candidatos elegíveis não tentados são priorizados; os demais são rotacionados pela data da última tentativa, ordenados por desconto dentro de cada prioridade. Isso evita que uma lista diária sempre favoreça o mesmo grupo, mas não garante atualização de todos os candidatos em prazo curto. Para revalidar um edital, aguarde a rotação ou rode coleta adicional com teto adequado e respeite a fonte.
+
+PDFs ficam exclusivamente no volume local, sob nome derivado do hash da URL, arquivo temporário privado e substituição atômica; TTL define atualização, não a eliminação de arquivos antigos. Para desativar cache em disco use EDITAL_CACHE_TTL_SEGUNDOS=0 e remova os PDFs antigos conforme sua política de retenção. Não compartilhe o diretório, não publique documentos reais; use armazenamento protegido e políticas de retenção em produção. O hash do conteúdo é auditado. Se o documento está legível e o hash for idêntico, preserva análise/aprovação existente sem gastar novos tokens. PDF mudado, inacessível ou ambíguo invalida a confirmação anterior quando o candidato é reprocessado e retorna para rascunho. A validade jurídica não é comprovada por hash nem por citação: revisão humana essencial.
+
+Validação V0.2: navegador confirmou o atributo ExibeDoc e a abertura de PDF oficial. A etapa HTTP e a leitura de PDF são verificadas com transporte mockado e PDF sintético. O CSV entregue pelo usuário foi novamente importado offline com descoberta desabilitada: 5.045 imóveis e preços persistidos, zero erros. Não houve requisições reais da aplicação a Caixa/Groq durante os testes.
 
 ## CLI, API e agendamento
 
-`python -m desconto_real.main coletar --uf RJ` (contagens no estado final). Troque RJ por outra UF oficial após validar a fonte e alterar DEMO_MODE=false; fixture disponível apenas RJ. Agendador: `python -m desconto_real.main agendar --uf RJ` em processo exclusivo, às 08:00 America/Sao_Paulo, máximo uma execução agendada diária por UF (não usar cron junto). Alternativa cron: `0 8 * * * cd /caminho/projeto && .venv/bin/python -m desconto_real.main coletar --uf RJ`. 
+`python -m desconto_real.main coletar --uf RJ` (contagens no estado final). Troque RJ por outra UF oficial após validar a fonte e alterar DEMO_MODE=false; fixture disponível apenas RJ. Agendador: `python -m desconto_real.main agendar --uf RJ` em processo exclusivo, às 08:00 America/Sao_Paulo (COLETA_HORA e COLETA_MINUTO ajustáveis), registro de uma tentativa por dia/UF e modo; mantenha apenas um processo agendador (sem coordenação distribuída) e não use cron junto. Em produção, DEMO_MODE=false e CAIXA_CSV_FILE vazio; o agendador rejeita arquivo manual para evitar reimportar lista obsoleta. Alternativa cron: `0 8 * * * cd /caminho/projeto && .venv/bin/python -m desconto_real.main coletar --uf RJ`. 
 
 API:
-- GET /api/imoveis, /api/imoveis/{numero}, /api/saude.
+- GET /api/imoveis (paginação via page e limit, padrão 100, total em X-Total-Count; cidade aceita acentos ou não), /api/imoveis/{numero}, /api/saude. A página web exibe 30 imóveis por página; sem filtro de desconto, inclui também descontos negativos abaixo de -100%.
 - POST /api/imoveis/{numero}/simular, corpo {"lance": 150000}.
 - POST /api/admin/coletar, corpo {"uf":"RJ"}, header Authorization: Bearer $ADMIN_TOKEN, retorna id.
-- GET /api/admin/execucoes/{id}, com mesmo header.
+- GET /api/admin/execucoes/{id}, com mesmo header: estado, eventos de editais por imóvel (status, origem, hash, páginas, bytes, latência, cache, erro) e chamadas LLM com reservas e uso real quando disponível.
 - POST /api/admin/dossies/{numero}/aprovar ou rejeitar.
 - /admin (Basic, token como senha), /sobre, /imovel/{numero}, / (feed).
 
@@ -90,6 +112,6 @@ ruff check .
 pytest -q
 ```
 
-Testes offline: parser, ciclo de upsert/encerramento, cálculo manual, router, auditoria, fallback e retry mockados, aprovação e simulação. CI GitHub Actions incluída; instalação e execução local validadas. Sem teste live de Caixa/Groq, sem envio de alertas (apenas modelo e job esqueleto), sem OCR, sem integração com leiloeiros externos, sem lances, sem migrações, sem autenticação multiusuário, sem retomada automática de etapa. Não apague a base se houver histórico; cada coleta preserva o cadastro de imóveis encerrados. Resultados de preço/edital atuais são atualizados por imóvel; versionamento integral dos dossiês é evolução futura.
+Testes offline: parser, ciclo de upsert/encerramento, cálculo manual, router, auditoria, fallback e retry mockados, aprovação e simulação. CI GitHub Actions incluída; instalação e execução local validadas. CSV oficial validado offline em importação manual; sem teste de download automatizado da Caixa ou Groq real, sem envio de alertas (apenas modelo e job esqueleto), sem OCR, sem integração com leiloeiros externos, sem lances, migrações aditivas das colunas financiamento_caixa, metadados de edital e uso real LLM; versionamento de schema completo ainda ausente, sem autenticação multiusuário, sem retomada automática de etapa. Não apague a base se houver histórico; cada coleta preserva o cadastro de imóveis encerrados. Resultados de preço/edital atuais são atualizados por imóvel; versionamento integral dos dossiês é evolução futura.
 
 **Estimativa informativa. Confira edital e matrícula. Não é recomendação de investimento.**

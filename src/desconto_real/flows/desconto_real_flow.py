@@ -1,4 +1,6 @@
+import hashlib
 import os
+import time
 import uuid
 
 from crewai.flow.flow import Flow, listen, or_, router, start
@@ -11,6 +13,7 @@ from desconto_real.db.models import (
     Coleta,
     Dossie,
     Edital,
+    EventoEdital,
     ExecucaoFlow,
     Imovel,
     Precificacao,
@@ -23,7 +26,8 @@ from desconto_real.tools.caixa_csv_tool import CaixaListaImoveisTool
 from .state import DescontoRealState
 
 
-def selecionar_candidatos(imoveis, teto=20):
+def selecionar_candidatos(imoveis, teto=20, tentativas=None):
+    tentativas = tentativas or {}
     elegiveis = sorted(
         (
             i
@@ -33,8 +37,7 @@ def selecionar_candidatos(imoveis, teto=20):
             and i.desconto_vitrine is not None
             and i.desconto_vitrine >= 0.15
         ),
-        key=lambda i: i.desconto_vitrine,
-        reverse=True,
+        key=lambda i: (tentativas.get(i.id, ""), -i.desconto_vitrine, i.id),
     )
     return [i.id for i in elegiveis[: max(0, teto)]], len(elegiveis)
 
@@ -52,34 +55,68 @@ def checkpoint(state, final=False, erro=None):
 
 def ler_candidato(item, state):
     from desconto_real.crews.leitor_edital_crew import LeitorEditalCrew, template
-    from desconto_real.tools.edital_pdf_tool import baixar_pdf
+    from desconto_real.tools.edital_discovery import descobrir_edital
+    from desconto_real.tools.edital_pdf_tool import carregar_documento
 
+    start = time.monotonic()
     paginas = []
     status = "indisponivel"
+    url_pdf = item.url_pdf
+    hash_doc = None
+    cache_hit = False
+    bytes_pdf = 0
+    erro = None
+    origem = item.url_origem
     try:
-        if item.demo and item.numero_caixa == "DEMO-001":
-            paginas = [{"pagina": 1, "texto": (settings.ROOT / "tests/fixtures/edital_demo.txt").read_text()}]
+        if item.demo:
+            # Fixtures jamais consultam a rede.
+            if item.numero_caixa == "DEMO-001":
+                conteudo = (settings.ROOT / "tests/fixtures/edital_demo.txt").read_text()
+                paginas = [{"pagina": 1, "texto": conteudo}]
+                hash_doc = hashlib.sha256(conteudo.encode()).hexdigest()
         else:
-            paginas = baixar_pdf(item.url_pdf)
-        status = "ok" if any(p["texto"].strip() for p in paginas) else "indisponivel"
+            if not url_pdf and origem and os.getenv("EDITAL_DESCOBERTA_ENABLED", "true").lower() == "true":
+                url_pdf = descobrir_edital(origem, item.numero_caixa) or ""
+            if url_pdf:
+                documento = carregar_documento(url_pdf)
+                paginas, hash_doc = documento.paginas, documento.sha256
+                cache_hit, bytes_pdf = documento.cache_hit, documento.bytes_pdf
+        status = (
+            "ok" if any(p["texto"].strip() for p in paginas) else ("sem_texto" if paginas else "indisponivel")
+        )
     except Exception as exc:
         status = "erro"
-        state.erros.append(f"PDF {item.id}: {type(exc).__name__}")
-    result, resumo = ({"campos": {}, "citacoes": {}}, template({}))
-    if status == "ok" and os.getenv("GROQ_API_KEY"):
-        result, resumo = LeitorEditalCrew(state).analisar(paginas)
+        erro = type(exc).__name__
+        state.erros.append(f"PDF {item.id}: {erro}")
+    state.documentos[status] = state.documentos.get(status, 0) + 1
+    if cache_hit:
+        state.documentos["cache_hits"] = state.documentos.get("cache_hits", 0) + 1
+    if url_pdf:
+        state.documentos["links_encontrados"] = state.documentos.get("links_encontrados", 0) + 1
+
     with session() as db:
-        upsert(db, Edital, "imovel_id", item.id, url_pdf=item.url_pdf, status=status, texto_extraido=[])
+        old_pdf = db.scalar(select(Edital).where(Edital.imovel_id == item.id))
         previous = db.scalar(select(AnaliseEdital).where(AnaliseEdital.imovel_id == item.id))
         draft = db.scalar(select(Dossie).where(Dossie.imovel_id == item.id))
-        if (
-            previous
+        # Só reaproveita análise/decisão humana se o MESMO documento foi verificado.
+        reutilizar = bool(
+            status == "ok"
+            and hash_doc
+            and old_pdf
+            and old_pdf.documento_hash == hash_doc
+            and previous
+            and previous.citacoes
             and draft
-            and previous.campos == result["campos"]
-            and previous.citacoes == result["citacoes"]
-        ):
-            pass
+        )
+        if reutilizar:
+            result = {"campos": previous.campos, "citacoes": previous.citacoes}
+            resumo = draft.resumo
         else:
+            result, resumo = {"campos": {}, "citacoes": {}}, template({})
+            if status == "ok" and os.getenv("GROQ_API_KEY"):
+                result, resumo = LeitorEditalCrew(state).analisar(
+                    paginas, numero=None if item.demo else item.numero_caixa
+                )
             upsert(
                 db,
                 AnaliseEdital,
@@ -91,6 +128,35 @@ def ler_candidato(item, state):
                 else "template",
             )
             upsert(db, Dossie, "imovel_id", item.id, resumo=resumo, status="rascunho", aprovado_em=None)
+        upsert(
+            db,
+            Edital,
+            "imovel_id",
+            item.id,
+            url_pdf=url_pdf,
+            status=status,
+            texto_extraido=[],
+            documento_hash=hash_doc,
+            origem_detalhe=origem,
+            cache_hit=cache_hit,
+            qtd_paginas=len(paginas),
+            baixado_em=now(),
+        )
+        db.add(
+            EventoEdital(
+                execucao_id=state.execucao_id,
+                imovel_id=item.id,
+                origem_detalhe=origem,
+                url_pdf=url_pdf,
+                documento_hash=hash_doc,
+                status=status,
+                cache_hit=cache_hit,
+                qtd_paginas=len(paginas),
+                bytes_pdf=bytes_pdf,
+                latencia=time.monotonic() - start,
+                erro=erro,
+            )
+        )
         db.commit()
     return bool(result["campos"])
 
@@ -137,8 +203,12 @@ class DescontoRealFlow(Flow[DescontoRealState]):
     def router_desconto(self):
         with session() as db:
             items = list(db.scalars(select(Imovel).where(Imovel.id.in_(self.state.imoveis_ids))))
+            tentativas = {
+                e.imovel_id: e.baixado_em.isoformat() if e.baixado_em else ""
+                for e in db.scalars(select(Edital).where(Edital.imovel_id.in_(self.state.imoveis_ids)))
+            }
             self.state.candidatos_ids, elegiveis = selecionar_candidatos(
-                items, int(os.getenv("MAX_CANDIDATOS", "20"))
+                items, int(os.getenv("MAX_CANDIDATOS", "20")), tentativas
             )
         self.state.rota_resumo = {
             "feed_comum": len(items) - elegiveis,

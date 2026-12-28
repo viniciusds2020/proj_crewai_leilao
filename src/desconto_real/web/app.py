@@ -6,18 +6,20 @@ from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from desconto_real import settings  # noqa: F401
 from desconto_real.db.models import (
     AnaliseEdital,
+    ChamadaLLM,
     Coleta,
     Dossie,
     Edital,
+    EventoEdital,
     ExecucaoFlow,
     Imovel,
     Precificacao,
@@ -25,6 +27,7 @@ from desconto_real.db.models import (
 )
 from desconto_real.db.repository import session, upsert
 from desconto_real.domain.alertas import alertas
+from desconto_real.domain.normalizador import chave
 from desconto_real.domain.precificador import precificar
 from desconto_real.flows.desconto_real_flow import DescontoRealFlow
 from desconto_real.tools.caixa_csv_tool import UFS
@@ -98,6 +101,8 @@ def detalhe(db, item):
         campos=fields,
         citacoes=a.citacoes if aprovado else {},
         edital_status=e.status if e else "indisponivel",
+        edital_url=e.url_pdf if e and e.url_pdf and e.status in ("ok", "sem_texto") else None,
+        edital_hash=e.documento_hash if e else None,
         alertas=alertas(price, fields, aprovado),
         aviso=AVISO,
     )
@@ -109,8 +114,10 @@ def feed(
     modalidade="",
     preco_min: float = 0,
     preco_max: float = 1e12,
-    desconto_min: float = -100,
+    desconto_min: float | None = None,
     edital_lido: bool = False,
+    page: int = 1,
+    limit: int = 100,
 ):
     with session() as db:
         demo = os.getenv("DEMO_MODE", "true").lower() == "true"
@@ -124,29 +131,45 @@ def feed(
                 Imovel.avaliacao > 0,
                 Imovel.preco_minimo >= preco_min,
                 Imovel.preco_minimo <= preco_max,
-                Precificacao.desconto_liquido >= desconto_min / 100,
             )
-            .order_by(Precificacao.desconto_liquido.desc())
         )
-        if cidade:
-            query = query.where(Imovel.cidade.ilike(cidade))
+        if desconto_min is not None:
+            query = query.where(Precificacao.desconto_liquido >= desconto_min / 100)
+        if cidade.strip():
+            # São poucas cidades distintas por UF; normalização independente do dialeto SQL.
+            nomes = db.scalars(select(Imovel.cidade).where(Imovel.uf == uf.upper()).distinct())
+            correspondencias = [nome for nome in nomes if chave(nome) == chave(cidade)]
+            query = query.where(Imovel.cidade.in_(correspondencias))
         if modalidade:
             query = query.where(Imovel.modalidade == modalidade)
+        if edital_lido:
+            query = query.join(Dossie, Dossie.imovel_id == Imovel.id).where(Dossie.status == "aprovado")
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
+        query = (
+            query.order_by(Precificacao.desconto_liquido.desc(), Imovel.id)
+            .offset((page - 1) * limit)
+            .limit(limit)
+        )
         result = [detalhe(db, i) for i in db.scalars(query)]
-    return [r for r in result if r["analisado"] or not edital_lido]
+        return [r for r in result if r["analisado"] or not edital_lido], total
 
 
 @app.get("/api/imoveis")
 def api_feed(
+    response: Response,
     uf: str = "RJ",
     cidade: str = "",
     modalidade: str = "",
     preco_min: float = 0,
     preco_max: float = 1e12,
-    desconto_min: float = -100,
+    desconto_min: float | None = None,
     edital_lido: bool = False,
+    page: int = Query(1, ge=1),
+    limit: int = Query(100, ge=1, le=500),
 ):
-    return feed(uf, cidade, modalidade, preco_min, preco_max, desconto_min, edital_lido)
+    rows, total = feed(uf, cidade, modalidade, preco_min, preco_max, desconto_min, edital_lido, page, limit)
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 
 @app.get("/")
@@ -157,10 +180,16 @@ def home(
     modalidade: str = "",
     preco_min: float = 0,
     preco_max: float = 1e12,
-    desconto_min: float = -100,
+    desconto_min: str = "",
     edital_lido: bool = False,
+    page: int = Query(1, ge=1),
 ):
-    rows = feed(uf, cidade, modalidade, preco_min, preco_max, desconto_min, edital_lido)
+    try:
+        desconto = float(desconto_min) if desconto_min.strip() else None
+    except ValueError:
+        raise HTTPException(422, "Desconto inválido") from None
+    limit = 30
+    rows, total = feed(uf, cidade, modalidade, preco_min, preco_max, desconto, edital_lido, page, limit)
     return templates.TemplateResponse(
         request=request,
         name="feed.html",
@@ -175,6 +204,10 @@ def home(
             "preco_max": preco_max,
             "desconto_min": desconto_min,
             "edital_lido": edital_lido,
+            "page": page,
+            "total": total,
+            "prev_link": request.url.include_query_params(page=page - 1) if page > 1 else None,
+            "next_link": request.url.include_query_params(page=page + 1) if page * limit < total else None,
         },
     )
 
@@ -254,7 +287,17 @@ def execucao(id_: str):
         r = db.get(ExecucaoFlow, id_)
         if not r:
             raise HTTPException(404, "Execução não encontrada")
-        return serial(r)
+        eventos = list(
+            db.scalars(select(EventoEdital).where(EventoEdital.execucao_id == id_).order_by(EventoEdital.id))
+        )
+        llm = list(
+            db.scalars(select(ChamadaLLM).where(ChamadaLLM.execucao_id == id_).order_by(ChamadaLLM.id))
+        )
+        return {
+            **serial(r),
+            "eventos_editais": [serial(e) for e in eventos],
+            "chamadas_llm": [serial(chamada) for chamada in llm],
+        }
 
 
 @app.get("/admin", dependencies=[Depends(admin)])
@@ -266,7 +309,8 @@ def painel_admin(request: Request):
             .join(Imovel, Imovel.id == Dossie.imovel_id)
             .join(AnaliseEdital, AnaliseEdital.imovel_id == Imovel.id)
         ):
-            rows.append({"d": serial(d), "i": serial(i), "a": serial(a)})
+            e = db.scalar(select(Edital).where(Edital.imovel_id == i.id))
+            rows.append({"d": serial(d), "i": serial(i), "a": serial(a), "e": serial(e) if e else {}})
         runs = [
             serial(r)
             for r in db.scalars(select(ExecucaoFlow).order_by(ExecucaoFlow.iniciada_em.desc()).limit(30))

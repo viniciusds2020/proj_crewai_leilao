@@ -3,17 +3,22 @@ import hashlib
 import io
 import os
 from pathlib import Path
-from urllib.parse import urlsplit
 
-import httpx
 from crewai.tools import BaseTool
 
 from desconto_real import settings
-from desconto_real.domain.normalizador import chave, desconto, dinheiro, modalidade
+from desconto_real.domain.normalizador import (
+    chave,
+    desconto,
+    dinheiro,
+    financiamento_caixa,
+    modalidade,
+    tipo_area_descricao,
+)
+from desconto_real.tools.caixa_http import baixar, validar_url
 
 UFS = set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split())
 FIXTURE = settings.ROOT / "tests/fixtures/caixa_rj.csv"
-UA = "DescontoReal-MVP/0.1 (coleta informativa; uma vez ao dia)"
 CAIXA_BUSCA_URL = "https://venda-imoveis.caixa.gov.br/sistema/busca-imovel.asp"
 CAIXA_DOWNLOAD_URL = "https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp"
 
@@ -40,6 +45,8 @@ def parse_csv(raw, uf):
     for row in rows[header + 1 :]:
         if not any(row):
             continue
+        if len(row) != len(names):
+            raise ValueError("Linha CSV com número de colunas divergente")
         d = dict(zip(names, row))
 
         def get(*keys):
@@ -55,6 +62,7 @@ def parse_csv(raw, uf):
         row_uf = get("uf") or uf
         if row_uf.upper() != uf:
             raise ValueError("UF divergente")
+        tipo_desc, area_desc = tipo_area_descricao(get("descricao"))
         result.append(
             dict(
                 numero_caixa=numero,
@@ -62,8 +70,9 @@ def parse_csv(raw, uf):
                 cidade=get("cidade", "municipio").title(),
                 bairro=get("bairro").title(),
                 endereco=get("endereco"),
-                tipo=get("tipo"),
-                area_m2=dinheiro(get("area", "aream2")),
+                tipo=get("tipo") or tipo_desc,
+                area_m2=dinheiro(get("area", "aream2")) or area_desc,
+                financiamento_caixa=financiamento_caixa(get("financiamento")),
                 modalidade=modalidade(get("modalidadedevenda", "modalidade")),
                 preco_minimo=preco,
                 avaliacao=aval,
@@ -93,16 +102,8 @@ def coletar_csv(uf):
         url = os.getenv(
             "CAIXA_CSV_URL", "https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_{uf}.csv"
         ).format(uf=uf)
-        parts = urlsplit(url)
-        if (
-            parts.scheme != "https"
-            or parts.hostname != "venda-imoveis.caixa.gov.br"
-            or parts.port not in (None, 443)
-        ):
-            raise ValueError("URL Caixa não permitida")
-        response = httpx.get(url, headers={"User-Agent": UA}, timeout=30, follow_redirects=False)
-        response.raise_for_status()
-        raw = response.content
+        validar_url(url, host_exato=True)
+        raw = baixar(url, 40_000_000, host_exato=True)
     hash_arquivo = hashlib.sha256(raw).hexdigest()
     rows = parse_csv(raw, uf)
     if not demo and any(row["numero_caixa"].startswith("DEMO-") for row in rows):
