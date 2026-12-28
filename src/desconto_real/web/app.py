@@ -24,10 +24,14 @@ from desconto_real.db.models import (
     Coleta,
     Dossie,
     Edital,
+    EntregaMonitor,
     EventoEdital,
     ExecucaoFlow,
+    Favorito,
+    HistoricoImovel,
     Imovel,
     Precificacao,
+    RegraMonitor,
     now,
 )
 from desconto_real.db.repository import session, upsert
@@ -38,6 +42,7 @@ from desconto_real.domain.normalizador import chave
 from desconto_real.domain.precificador import precificar
 from desconto_real.domain.risco import avaliar_risco
 from desconto_real.flows.desconto_real_flow import DescontoRealFlow
+from desconto_real.services.monitoramento import ROTULOS, RegraInput, email_habilitado, modo_demo
 from desconto_real.tools.caixa_csv_tool import UFS
 from desconto_real.web.assistente import PerguntaChat, PlanoConsulta, executar, rotear_local
 from desconto_real.web.mercado import Filtros, resumo
@@ -490,6 +495,145 @@ def assistente_html(request: Request):
     return templates.TemplateResponse(
         request=request, name="assistente.html", context={"aviso": AVISO, "ia_disponivel": ia_disponivel()}
     )
+
+
+def historico_imovel(numero, limit=100):
+    with session() as db:
+        i = buscar(db, numero)
+        if i.demo != modo_demo():
+            raise HTTPException(404, "Imóvel não encontrado neste modo")
+        eventos = list(
+            db.scalars(
+                select(HistoricoImovel)
+                .where(HistoricoImovel.imovel_id == i.id)
+                .order_by(HistoricoImovel.id.desc())
+                .limit(limit)
+            )
+        )
+        return {"imovel": serial(i), "eventos": [serial(e) for e in eventos]}
+
+
+@app.get("/api/imoveis/{numero}/historico")
+def api_historico(numero: str, limit: int = Query(100, ge=1, le=500)):
+    return JSONResponse(jsonable_encoder(historico_imovel(numero, limit), custom_encoder={Decimal: str}))
+
+
+@app.get("/imovel/{numero}/historico", response_class=HTMLResponse)
+def pagina_historico(request: Request, numero: str):
+    return templates.TemplateResponse(
+        request=request,
+        name="historico.html",
+        context={"r": historico_imovel(numero), "rotulos": ROTULOS, "aviso": AVISO},
+    )
+
+
+def dados_monitoramento():
+    with session() as db:
+        demo = modo_demo()
+        regras = [
+            serial(r)
+            for r in db.scalars(
+                select(RegraMonitor)
+                .where(RegraMonitor.demo == demo)
+                .order_by(RegraMonitor.id.desc())
+                .limit(100)
+            )
+        ]
+        entregas = [
+            {"registro": serial(e), "regra": r.nome}
+            for e, r in db.execute(
+                select(EntregaMonitor, RegraMonitor)
+                .join(RegraMonitor, RegraMonitor.id == EntregaMonitor.regra_id)
+                .where(RegraMonitor.demo == demo)
+                .order_by(EntregaMonitor.id.desc())
+                .limit(50)
+            )
+        ]
+        favoritos = [
+            {
+                "numero": i.numero_caixa,
+                "cidade": i.cidade,
+                "bairro": i.bairro,
+                "preco": i.preco_minimo,
+                "status": i.status,
+            }
+            for _, i in db.execute(
+                select(Favorito, Imovel)
+                .join(Imovel, Imovel.id == Favorito.imovel_id)
+                .where(Imovel.demo == demo)
+                .order_by(Favorito.id.desc())
+                .limit(100)
+            )
+        ]
+        eventos = [
+            {"numero": i.numero_caixa, "cidade": i.cidade, "evento": serial(e)}
+            for e, i in db.execute(
+                select(HistoricoImovel, Imovel)
+                .join(Imovel, Imovel.id == HistoricoImovel.imovel_id)
+                .where(Imovel.demo == demo)
+                .order_by(HistoricoImovel.id.desc())
+                .limit(50)
+            )
+        ]
+        return dict(
+            regras=regras,
+            entregas=entregas,
+            favoritos=favoritos,
+            eventos=eventos,
+            email_habilitado=email_habilitado(),
+            demo=demo,
+        )
+
+
+@app.get("/api/admin/monitoramento", dependencies=[Depends(admin)])
+def api_monitoramento():
+    return JSONResponse(jsonable_encoder(dados_monitoramento(), custom_encoder={Decimal: str}))
+
+
+@app.get("/monitoramento", dependencies=[Depends(admin)], response_class=HTMLResponse)
+def monitoramento_html(request: Request, numero: str = ""):
+    return templates.TemplateResponse(
+        request=request,
+        name="monitoramento.html",
+        context={"r": dados_monitoramento(), "aviso": AVISO, "rotulos": ROTULOS, "numero": numero},
+    )
+
+
+@app.post("/api/admin/monitoramento/regras", dependencies=[Depends(admin)], status_code=201)
+def criar_regra(dados: RegraInput):
+    with session() as db:
+        regra = RegraMonitor(**dados.model_dump(), demo=modo_demo())
+        db.add(regra)
+        db.commit()
+        return {"id": regra.id, "ativa": regra.ativa}
+
+
+@app.post("/api/admin/monitoramento/regras/{id_}/desativar", dependencies=[Depends(admin)])
+def desativar_regra(id_: int):
+    with session() as db:
+        r = db.get(RegraMonitor, id_)
+        if not r or r.demo != modo_demo():
+            raise HTTPException(404, "Regra não encontrada")
+        r.ativa = False
+        db.commit()
+        return {"ativa": False}
+
+
+@app.post("/api/admin/monitoramento/favoritos/{numero}/{acao}", dependencies=[Depends(admin)])
+def favorito(numero: str, acao: str):
+    if acao not in ("adicionar", "remover"):
+        raise HTTPException(422, "Ação inválida")
+    with session() as db:
+        i = buscar(db, numero)
+        if i.demo != modo_demo():
+            raise HTTPException(404, "Imóvel não encontrado neste modo")
+        f = db.scalar(select(Favorito).where(Favorito.imovel_id == i.id))
+        if acao == "adicionar" and not f:
+            db.add(Favorito(imovel_id=i.id))
+        elif acao == "remover" and f:
+            db.delete(f)
+        db.commit()
+        return {"favorito": acao == "adicionar"}
 
 
 class ColetaInput(BaseModel):

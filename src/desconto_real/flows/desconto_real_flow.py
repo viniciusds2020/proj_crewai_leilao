@@ -21,6 +21,7 @@ from desconto_real.db.models import (
 )
 from desconto_real.db.repository import registrar_coleta, session, upsert
 from desconto_real.domain.precificador import precificar
+from desconto_real.services.monitoramento import gerar_alertas
 from desconto_real.tools.caixa_csv_tool import CaixaListaImoveisTool
 
 from .state import DescontoRealState
@@ -242,6 +243,8 @@ class DescontoRealFlow(Flow[DescontoRealState]):
                 fields = analysis.campos if draft and draft.status == "aprovado" and analysis else {}
                 p = precificar(item.preco_minimo, item.avaliacao, item.modalidade, item.cidade, fields)
                 upsert(db, Precificacao, "imovel_id", item.id, **p, calculada_em=now())
+            if self.state.coleta_id is not None:
+                self.state.alertas_gerados = gerar_alertas(db, self.state.coleta_id, self.state.demo)
             db.commit()
         self.state.etapa = "finalizado"
         checkpoint(self.state, True, "Falha na coleta" if self.state.coleta_id is None else None)

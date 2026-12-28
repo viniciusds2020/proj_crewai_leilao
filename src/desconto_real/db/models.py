@@ -9,6 +9,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -166,3 +167,58 @@ class AlertaUsuario(Base):
     desconto_liquido_min = mapped_column(Float)
     preco_max = mapped_column(Numeric(14, 2))
     criado_em = mapped_column(DateTime(timezone=True), default=now)
+
+
+class HistoricoImovel(Base):
+    __tablename__ = "historico_imovel"
+    __table_args__ = (UniqueConstraint("coleta_id", "imovel_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    coleta_id = mapped_column(ForeignKey("coleta.id"), index=True)
+    imovel_id = mapped_column(ForeignKey("imovel.id"), index=True)
+    tipo: Mapped[str]
+    preco_anterior = mapped_column(Numeric(14, 2), nullable=True)
+    preco_atual = mapped_column(Numeric(14, 2))
+    avaliacao_anterior = mapped_column(Numeric(14, 2), nullable=True)
+    avaliacao_atual = mapped_column(Numeric(14, 2), nullable=True)
+    status_anterior = mapped_column(String(16), nullable=True)
+    status_atual: Mapped[str]
+    desconto_liquido = mapped_column(Float, nullable=True)
+    criado_em = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Favorito(Base):
+    __tablename__ = "favorito"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    imovel_id = mapped_column(ForeignKey("imovel.id"), unique=True)
+    criado_em = mapped_column(DateTime(timezone=True), default=now)
+
+
+class RegraMonitor(Base):
+    __tablename__ = "regra_monitor"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(100))
+    uf: Mapped[str] = mapped_column(String(2))
+    cidade: Mapped[str] = mapped_column(String(100), default="")
+    preco_max = mapped_column(Numeric(14, 2), nullable=True)
+    desconto_min = mapped_column(Float, nullable=True)
+    tipos = mapped_column(JSON)
+    apenas_favoritos: Mapped[bool] = mapped_column(default=False)
+    notificar_email: Mapped[bool] = mapped_column(default=False)
+    email = mapped_column(String(254), nullable=True)
+    demo: Mapped[bool] = mapped_column(default=False)
+    ativa: Mapped[bool] = mapped_column(default=True)
+    criado_em = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EntregaMonitor(Base):
+    __tablename__ = "entrega_monitor"
+    __table_args__ = (UniqueConstraint("regra_id", "coleta_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    regra_id = mapped_column(ForeignKey("regra_monitor.id"), index=True)
+    coleta_id = mapped_column(ForeignKey("coleta.id"), index=True)
+    quantidade: Mapped[int]
+    itens = mapped_column(JSON)
+    estado: Mapped[str] = mapped_column(String(24), default="painel")
+    criado_em = mapped_column(DateTime(timezone=True), default=now)
+    tentado_em = mapped_column(DateTime(timezone=True), nullable=True)
+    erro = mapped_column(String(100), nullable=True)

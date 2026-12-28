@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block content %}
+<a href="/imovel/{{r.imovel.numero_caixa}}" class="text-emerald-800">← Voltar ao dossiê</a>
+<h1 class="text-3xl font-bold mt-3">Histórico de preços e disponibilidade</h1>
+<p class="text-slate-600 mt-2">{{r.imovel.cidade}} · {{r.imovel.bairro}} · {{r.imovel.numero_caixa}}{% if r.imovel.demo %} · DEMONSTRAÇÃO{% endif %}</p>
+<div class="grid sm:grid-cols-2 gap-4 my-5"><section class="bg-white border rounded-xl p-4"><p class="text-sm text-slate-600">Último preço mínimo</p><p class="text-2xl font-bold">{{r.imovel.preco_minimo|moeda}}</p></section><section class="bg-white border rounded-xl p-4"><p class="text-sm text-slate-600">Status na última coleta</p><p class="text-2xl font-bold">{{r.imovel.status}}</p></section></div>
+<section class="bg-white border rounded-xl p-4 overflow-x-auto"><table class="w-full text-sm whitespace-nowrap"><thead class="bg-slate-100"><tr>{% for label in ["Registro","Evento","Preço anterior","Preço atual","Avaliação anterior","Avaliação atual","Desconto estimado"] %}<th class="p-3 text-right first:text-left">{{label}}</th>{% endfor %}</tr></thead>
+<tbody>{% for e in r.eventos %}<tr class="border-b"><td class="p-3">{{e.criado_em}}</td><td class="p-3">{{rotulos[e.tipo]}}</td><td class="p-3 text-right">{{e.preco_anterior|moeda}}</td><td class="p-3 text-right">{{e.preco_atual|moeda}}</td><td class="p-3 text-right">{{e.avaliacao_anterior|moeda}}</td><td class="p-3 text-right">{{e.avaliacao_atual|moeda}}</td><td class="p-3 text-right">{{e.desconto_liquido|pct}}</td></tr>{% else %}<tr><td colspan="7" class="p-4">Sem histórico registrado desde a atualização. Execute uma coleta oficial completa.</td></tr>{% endfor %}</tbody></table></section>
+<p class="text-sm text-slate-600 mt-4">Até 100 registros de alteração, desde a instalação da V0.7. Saída da lista não prova que o imóvel foi vendido. Datas registram a coleta, não a data efetiva da mudança na fonte.</p>
+<a href="/monitoramento?numero={{r.imovel.numero_caixa|urlencode}}" class="inline-block bg-emerald-700 text-white rounded-lg px-4 py-2 mt-4">Monitorar imóvel (admin)</a>
+{% endblock %}

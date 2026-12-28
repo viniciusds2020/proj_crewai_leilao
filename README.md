@@ -1,4 +1,4 @@
-# Desconto Real — v0.6 Assistente Conversacional
+# Desconto Real — v0.7 Monitoramento Inteligente
 
 MVP informativo de imóveis da Caixa — desconto líquido estimado, não desconto de vitrine. **Agente propõe; Flow decide; código calcula; humano aprova.** Não executa lances nem recomenda investimentos.
 
@@ -112,7 +112,7 @@ ruff check .
 pytest -q
 ```
 
-Testes offline: parser, ciclo de upsert/encerramento, cálculo manual, router, auditoria, fallback e retry mockados, aprovação e simulação. CI GitHub Actions incluída; instalação e execução local validadas. CSV oficial validado offline em importação manual; sem teste de download automatizado da Caixa ou Groq real, sem envio de alertas (apenas modelo e job esqueleto), sem OCR, sem integração com leiloeiros externos, sem lances, migrações aditivas das colunas financiamento_caixa, metadados de edital e uso real LLM; versionamento de schema completo ainda ausente, sem autenticação multiusuário, sem retomada automática de etapa. Não apague a base se houver histórico; cada coleta preserva o cadastro de imóveis encerrados. Resultados de preço/edital atuais são atualizados por imóvel; versionamento integral dos dossiês é evolução futura.
+Testes offline: parser, ciclo de upsert/encerramento, cálculo manual, router, auditoria, fallback e retry mockados, aprovação e simulação. CI GitHub Actions incluída; instalação e execução local validadas. CSV oficial validado offline em importação manual; sem teste de download automatizado da Caixa ou Groq real, sem envio real de alertas nos testes históricos (V0.7 adiciona fila e SMTP opt-in), sem OCR, sem integração com leiloeiros externos, sem lances, migrações aditivas das colunas financiamento_caixa, metadados de edital e uso real LLM; versionamento de schema completo ainda ausente, sem autenticação multiusuário, sem retomada automática de etapa. Não apague a base se houver histórico; cada coleta preserva o cadastro de imóveis encerrados. Resultados de preço/edital atuais são atualizados por imóvel; versionamento integral dos dossiês é evolução futura.
 
 **Estimativa informativa. Confira edital e matrícula. Não é recomendação de investimento.**
 
@@ -341,3 +341,56 @@ importado de 24/12/2026: conversa de sete perguntas, contagem 60 em Niterói,
 25 ao reduzir teto para R$ 200 mil, dossiê, avaliação, simulação e comparação
 com contexto; HTML verificado. Sem teste de chamadas reais ao Groq ou Caixa
 nesta versão. O modo local não é um NLP geral nem aconselhamento financeiro.
+
+## V0.7 — Opportunity Monitoring
+
+Acesse `/monitoramento` com ADMIN_TOKEN (autenticação Basic ou Bearer).
+É um painel de administração de instalação única, não multi-tenant. Não expor
+à Internet sem autenticação e controles de produção. Dados real/demo isolados.
+A API `GET /api/admin/monitoramento` lista regras, favoritos, eventos e digests.
+Crie regras com `POST /api/admin/monitoramento/regras`, desative por
+`POST /api/admin/monitoramento/regras/{id}/desativar` e adicione/remova favoritos
+com `POST /api/admin/monitoramento/favoritos/{numero}/adicionar` ou `/remover`.
+O histórico individual é acessível em `/imovel/{numero}/historico` e
+`GET /api/imoveis/{numero}/historico`; sem destinatários ou regras no endpoint público.
+
+- Event sourcing leve: um evento por imóvel e coleta quando entra, reativa, muda
+  preço/avaliação ou sai da lista. Se preço e avaliação mudarem juntos, o tipo
+  prioriza preço, mas ambos os valores são armazenados. Base existente recebe
+  referência inicial na coleta seguinte, não falsos novos anúncios. Reimportação
+  idêntica não gera novo evento. Sem histórico anterior à instalação da V0.7.
+- Regras ativas na data da coleta, no mesmo modo e UF, com cidade normalizada,
+  teto de preço mínimo anunciado, desconto líquido mínimo sobre avaliação (em
+  pontos percentuais) e filtro opcional de favoritos. Digests separados por
+  regra/coleta, idempotentes, com total completo e até 100 itens exibidos;
+  histórico mantém todos os eventos. Favorito sozinho não envia e-mail:
+  combine com regra de favoritos. Regra desativada cancela envio pendente.
+- Ao final da precificação, eventos recebem desconto calculado e alertas são
+  gerados na mesma transação. Coleta vazia/falha não encerra a lista. Se a
+  precificação falhar após a coleta, os eventos ficam registrados sem alerta;
+  não há replay automático de coletas incompletas. Não execute coletas
+  simultâneas para a mesma UF (agendador único).
+- E-mail: `MONITOR_EMAIL_ENABLED=false` por padrão; `SMTP_HOST`, `SMTP_PORT`,
+  `SMTP_MODE=starttls|ssl`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`.
+  TLS obrigatório, nada de chaves no repositório. Regra exige autorização
+  expressa e destinatário válido. DEMO_MODE nunca envia. O CLI
+  `python -m desconto_real.main enviar-alertas` processa até 20 digests pendentes;
+  agendador diário também chama o envio, coleta manual só gera fila.
+  Status: painel/pendente/enviando/enviado/incerto/cancelado. Claim atômico
+  evita duplicação por workers concorrentes; falha ou interrupção após claim
+  exige revisão administrativa, sem reenvio automático para evitar duplicatas.
+  SMTP aceito não significa entrega confirmada. Sem tarefa automática criada
+  fora do projeto; inicie o agendador no ambiente pretendido.
+- Para produção com Docker: `docker compose exec desconto-real python -m desconto_real.main agendar --uf RJ`
+  em processo dedicado e com fonte oficial automática configurada; não usar
+  CSV manual fixo no agendador. Horário em America/Sao_Paulo (08h por padrão).
+- Release v0.7.0: a CI publica no GitHub apenas após pytest/Ruff passarem em
+  push na main com versão 0.7.0. Job de publicação exclusivo desta release,
+  token com permissão contents:write restrita ao job, sem republicar.
+
+**Validação V0.7:** 56 testes locais aprovados, Ruff OK. Importação offline
+duas vezes do CSV RJ de 24/12/2026 em cópia da base V0.5 com 5.045 imóveis:
+5.045 eventos de referência inicial, zero falsos novos anúncios, zero eventos
+duplicados na segunda importação e zero digests sem regras. HTML/API
+verificados; mudanças de preço, encerramento, reativação, filtros, favoritos,
+idempotência e transporte de e-mail mockados. Nenhum e-mail real enviado.
