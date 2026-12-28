@@ -1,0 +1,13 @@
+<form class="bg-white border rounded-xl p-4 my-6 grid gap-3 sm:grid-cols-3 lg:grid-cols-6" method="get" action="{{rota}}">
+{% for nome, label in [("uf","UF"),("cidade","Cidade"),("bairro","Bairro"),("tipo","Tipo de imóvel")] %}
+<label class="text-sm">{{label}}<input name="{{nome}}" value="{{filtros[nome]}}" {% if nome=="uf" %}maxlength="2"{% endif %} class="border p-2 w-full rounded mt-1"></label>
+{% endfor %}
+<label class="text-sm">Modalidade<select name="modalidade" class="border p-2 w-full rounded mt-1"><option value="">Todas</option>{% for m in ["1º leilão SFI","2º leilão SFI","leilão SFI - edital único","leilão SFI","licitação aberta","venda direta online","venda online"] %}<option value="{{m}}" {% if modalidade==m %}selected{% endif %}>{{m}}</option>{% endfor %}</select></label>
+{% for nome, label in [("preco_min","Preço mínimo (R$)"),("preco_max","Preço máximo (R$)"),("area_min","Área mínima (m²)"),("area_max","Área máxima (m²)"),("desconto_min","Desconto líquido mínimo (%)")] %}
+<label class="text-sm">{{label}}<input type="number" step="any" {% if nome!="desconto_min" %}min="0"{% endif %} name="{{nome}}" value="{{filtros[nome] if filtros[nome] is not none else ''}}" class="border p-2 w-full rounded mt-1"></label>
+{% endfor %}
+{% for nome, label, opcoes in [("financiamento","Financiamento (Caixa)",[("sim","Sim"),("nao","Não"),("desconhecido","Não informado")]),("risco","Sinais de risco",[("baixo","Baixo"),("moderado","Moderado"),("alto","Alto")]),("edital","Edital",[("disponivel","PDF disponível"),("indisponivel","PDF indisponível"),("aprovado","Revisado e aprovado")])] %}
+<label class="text-sm">{{label}}<select name="{{nome}}" class="border p-2 w-full rounded mt-1"><option value="">Todos</option>{% for v, l in opcoes %}<option value="{{v}}" {% if filtros[nome]==v %}selected{% endif %}>{{l}}</option>{% endfor %}</select></label>
+{% endfor %}
+<label class="text-sm self-center sm:col-span-2"><input type="checkbox" name="edital_lido" value="true" {% if edital_lido %}checked{% endif %}> Só com edital aprovado</label>
+<div class="flex gap-2 items-end sm:col-span-2"><button class="bg-slate-900 text-white rounded p-2 flex-1">Filtrar</button><a href="{{rota}}" class="border rounded p-2 text-sm">Limpar</a></div></form>

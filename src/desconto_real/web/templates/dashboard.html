@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block content %}
+<div class="flex flex-wrap justify-between items-end gap-3">
+<div><h1 class="text-3xl font-bold">Mercado imobiliário · {{uf}}</h1><p class="text-slate-600 mt-2">Imóveis ativos com avaliação positiva e precificação calculada.</p></div>
+<a href="/?{{query}}" class="bg-emerald-700 text-white rounded-lg px-4 py-2">Explorar imóveis filtrados</a></div>
+{% if demo %}<p class="bg-amber-100 text-amber-900 p-3 rounded my-3">Demonstração · dados fictícios</p>{% endif %}
+{% include "filtros.html" %}
+<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+{% for label, valor, detalhe in [
+("Imóveis encontrados",m.total,"Universo dos filtros"),
+("Preço mínimo mediano",m.preco_mediano|moeda,"Preço anunciado, não custo total"),
+("Desconto líquido médio",m.desconto_medio|pct, m.com_desconto_calculado|string + " imóveis com desconto calculado"),
+("Desconto líquido negativo",m.negativos,"Custo estimado supera avaliação"),
+("PDFs disponíveis",m.editais_disponiveis,"Imóveis com PDF identificado e baixado"),
+("Editais aprovados",m.aprovados,"Com citações e revisão humana")
+] %}
+<section class="bg-white border rounded-xl p-5"><p class="text-sm text-slate-500">{{label}}</p><p class="text-3xl font-semibold mt-2">{{valor}}</p><p class="text-xs text-slate-600 mt-2">{{detalhe}}</p></section>
+{% endfor %}</div>
+<div class="grid md:grid-cols-2 gap-4 mt-6">
+{% for titulo, dados in [("Cidades · 10 maiores volumes",m.cidades[:10]),("Modalidades",m.modalidades),("Tipos de imóvel",m.tipos[:10]),("Faixas de preço mínimo",m.faixas_preco),("Financiamento informado pela Caixa",m.financiamento),("Sinais de risco",m.riscos)] %}
+<section class="bg-white border rounded-xl p-5"><h2 class="text-lg font-semibold mb-4">{{titulo}}</h2>
+{% for d in dados %}
+<div class="mb-3"><div class="flex justify-between text-sm gap-3"><span>{{d.nome}}</span><span class="whitespace-nowrap">{{d.total}} · {{d.percentual}}%</span></div><div class="h-2 bg-slate-100 rounded mt-1"><div class="h-2 bg-emerald-600 rounded" style="width:{{d.percentual}}%"></div></div></div>
+{% else %}<p class="text-sm text-slate-600">Sem dados para os filtros.</p>{% endfor %}</section>
+{% endfor %}</div>
+<p class="text-sm text-slate-600 mt-5">O indicador de risco penaliza evidência ausente, ocupação, débitos e desconto líquido negativo. Categoria baixa não significa imóvel seguro. Financiamento da lista não constitui aprovação de crédito.</p>
+{% endblock %}

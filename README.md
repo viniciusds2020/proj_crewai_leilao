@@ -1,4 +1,4 @@
-# Desconto Real — v0.2 Inteligência Documental
+# Desconto Real — v0.3 Inteligência de Mercado
 
 MVP informativo de imóveis da Caixa — desconto líquido estimado, não desconto de vitrine. **Agente propõe; Flow decide; código calcula; humano aprova.** Não executa lances nem recomenda investimentos.
 
@@ -115,3 +115,33 @@ pytest -q
 Testes offline: parser, ciclo de upsert/encerramento, cálculo manual, router, auditoria, fallback e retry mockados, aprovação e simulação. CI GitHub Actions incluída; instalação e execução local validadas. CSV oficial validado offline em importação manual; sem teste de download automatizado da Caixa ou Groq real, sem envio de alertas (apenas modelo e job esqueleto), sem OCR, sem integração com leiloeiros externos, sem lances, migrações aditivas das colunas financiamento_caixa, metadados de edital e uso real LLM; versionamento de schema completo ainda ausente, sem autenticação multiusuário, sem retomada automática de etapa. Não apague a base se houver histórico; cada coleta preserva o cadastro de imóveis encerrados. Resultados de preço/edital atuais são atualizados por imóvel; versionamento integral dos dossiês é evolução futura.
 
 **Estimativa informativa. Confira edital e matrícula. Não é recomendação de investimento.**
+
+## V0.3 — inteligência de mercado
+
+- Painel em `/dashboard` e JSON em `/api/dashboard`: volume, mediana do preço mínimo,
+  média do desconto líquido, negativos, PDFs disponíveis e revisão aprovada; distribuições
+  por cidade, modalidade, tipo, preço, financiamento e sinais de risco.
+- Feed e painel compartilham o universo de imóveis ativos, precificados, com avaliação
+  positiva, UF e modo real/demo. Os filtros de cidade/bairro/tipo ignoram acentos e caixa;
+  áreas desconhecidas são excluídas se o filtro de área estiver preenchido.
+- `/api/imoveis` mantém a lista paginada e o cabeçalho X-Total-Count após todos os filtros.
+  Novos parâmetros: bairro, tipo, area_min, area_max, financiamento (sim/nao/desconhecido),
+  edital (disponivel/indisponivel/aprovado), risco (baixo/moderado/alto).
+- Dossiê apresenta score explicável (0–100, não calibrado como probabilidade):
+  25 pontos sem revisão aprovada, ocupação 30 (20 sem evidência), débitos do comprador
+  25 (20 sem evidência), desconto líquido negativo/indisponível 20.
+  As classes são baixo (<25), moderado (25–49) e alto (>=50). Ocupação e débitos só são
+  confirmados com aprovação e citações específicas. Ausência de sinais não garante segurança.
+  Pesos heurísticos iniciais; não são um modelo estatístico validado.
+- Nenhuma migração de banco necessária. Consulta conjunta evita N+1 e calcula sinais
+  e agregações em memória por UF; para volumes maiores, evoluir para materialização/indexação.
+- CrewAI Flow e trilha documental V0.2 preservados.
+
+Validação V0.3: 30 testes automatizados aprovados e Ruff sem erros. Importação offline
+do CSV oficial RJ fornecido pelo usuário (24/12/2026): 5.045 imóveis em 41 cidades,
+60 em Niterói, 68 com financiamento informado como aceito, 1.301 com desconto
+líquido negativo e 3.740 com desconto líquido >=15%. Mediana do preço mínimo R$
+102.831,13 e desconto líquido médio 18,52%. API, HTML e consistência entre totais
+filtrados do painel e feed verificados. Sem chamadas reais à Caixa/Groq nesta
+validação e sem editais aprovados na amostra; todos os imóveis receberam sinal alto
+por falta de evidência documental. A suíte usa citações/PDFs simulados.
