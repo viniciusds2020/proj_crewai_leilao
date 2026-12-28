@@ -8,7 +8,8 @@ from typing import Annotated
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -29,6 +30,7 @@ from desconto_real.db.models import (
 )
 from desconto_real.db.repository import session, upsert
 from desconto_real.domain.alertas import alertas
+from desconto_real.domain.investimento import PremissasInvestimento, simular_investimento
 from desconto_real.domain.normalizador import chave
 from desconto_real.domain.precificador import precificar
 from desconto_real.domain.risco import avaliar_risco
@@ -261,6 +263,74 @@ def simular(numero: str, data: Simulacao):
 def simular_html(request: Request, numero: str, lance: Decimal):
     return templates.TemplateResponse(
         request=request, name="custos.html", context={"p": simular(numero, Simulacao(lance=lance))}
+    )
+
+
+def investimento(numero, dados):
+    with session() as db:
+        item = buscar(db, numero)
+        if item.demo != (os.getenv("DEMO_MODE", "true").lower() == "true"):
+            raise HTTPException(404, "Imóvel não encontrado neste modo")
+        r = detalhe(db, item)
+        if not item.avaliacao or item.avaliacao <= 0:
+            raise HTTPException(422, "Imóvel sem avaliação válida")
+        origem_preco = (
+            "Hipótese informada" if dados.preco_revenda is not None else "Avaliação Caixa (referência)"
+        )
+        try:
+            p = PremissasInvestimento.model_validate(
+                {
+                    **dados.model_dump(),
+                    "lance": dados.lance if dados.lance is not None else item.preco_minimo,
+                    "preco_revenda": dados.preco_revenda
+                    if dados.preco_revenda is not None
+                    else item.avaliacao,
+                }
+            )
+        except ValueError as exc:
+            raise HTTPException(422, "Lance/revenda inválidos ou financiamento superior ao lance") from exc
+        compra = precificar(p.lance, item.avaliacao, item.modalidade, item.cidade, r["campos"])
+        result = simular_investimento(compra, p)
+        result["origem_preco_revenda"] = origem_preco
+        result["imovel"] = r["imovel"]
+        result["edital_aprovado"] = r["analisado"]
+        result["risco"] = r["risco"]
+        result["alertas"] = []
+        if dados.preco_revenda is None:
+            result["alertas"].append(
+                "Preço de revenda inicial usa a avaliação Caixa, não uma cotação de mercado."
+            )
+        if not (p.comissao_venda_pct or p.custos_venda_fixos):
+            result["alertas"].append(
+                "Custos de venda zerados: informe comissão, tributos e despesas aplicáveis."
+            )
+        if not r["analisado"]:
+            result["alertas"].append("Edital não aprovado: custos de aquisição usam provisões.")
+        if p.lance < item.preco_minimo:
+            result["alertas"].append("Lance hipotético inferior ao mínimo anunciado; pode ser inválido.")
+        if p.financiado:
+            result["alertas"].append(
+                "Financiamento hipotético; confirme elegibilidade, CET, seguros e indexação."
+            )
+            if item.financiamento_caixa is not True:
+                result["alertas"].append("Financiamento não informado como aceito na lista Caixa.")
+            if r["campos"].get("aceita_financiamento") is False:
+                result["alertas"].append("Edital aprovado informa que não aceita financiamento.")
+        if item.status != "ativo":
+            result["alertas"].append("Imóvel não consta como ativo na última coleta.")
+        return result
+
+
+@app.post("/api/imoveis/{numero}/investimento")
+def api_investimento(numero: str, dados: PremissasInvestimento):
+    return JSONResponse(jsonable_encoder(investimento(numero, dados), custom_encoder={Decimal: str}))
+
+
+@app.get("/imovel/{numero}/investimento", response_class=HTMLResponse)
+def investimento_html(request: Request, numero: str, dados: Annotated[PremissasInvestimento, Query()]):
+    r = investimento(numero, dados)
+    return templates.TemplateResponse(
+        request=request, name="investimento.html", context={"r": r, "aviso": AVISO}
     )
 
 

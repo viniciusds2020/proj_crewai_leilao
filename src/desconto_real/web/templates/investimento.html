@@ -1,0 +1,47 @@
+{% extends "base.html" %}{% block content %}
+<a href="/imovel/{{r.imovel.numero_caixa}}" class="text-emerald-800">← Voltar ao dossiê</a>
+<div class="flex flex-wrap items-end justify-between gap-3 mt-3">
+<div><h1 class="text-3xl font-bold">Simulação de investimento</h1><p class="text-slate-600 mt-1">{{r.imovel.cidade}} · {{r.imovel.bairro}} · {{r.imovel.numero_caixa}}{% if r.imovel.demo %} · DEMONSTRAÇÃO{% endif %}</p></div>
+<div class="text-sm text-slate-600">Avaliação Caixa <strong class="block text-lg text-slate-900">{{r.imovel.avaliacao|moeda}}</strong></div></div>
+{% for a in r.alertas %}<p class="bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-lg mt-3 text-sm">{{a}}</p>{% endfor %}
+{% set p=r.premissas %}{% set b=r.cenarios[1] %}
+<form method="get" class="mt-6 space-y-4">
+{% for titulo, campos in [
+("Compra e revenda", [("lance","Lance (R$)",0.01,1000000000),("preco_revenda","Preço de revenda hipotético (R$)",0.01,1000000000),("reforma","Reforma (R$)",0.01,1000000000),("custos_extras_compra","Outros custos de aquisição (R$)",0.01,1000000000),("comissao_venda_pct","Comissão de venda (%)",0.0001,50),("custos_venda_fixos","Tributos e outros custos de saída (R$)",0.01,1000000000)]),
+("Operação e horizonte", [("horizonte_meses","Horizonte até a venda (meses)",1,120),("aluguel_mensal","Aluguel recebido por mês (R$)",0.01,1000000000),("meses_sem_aluguel","Meses iniciais sem aluguel",1,120),("custo_mensal","Condomínio, IPTU, seguros etc. (R$/mês)",0.01,1000000000),("taxa_desconto_mensal_pct","Taxa de desconto do VPL (% ao mês)",0.0001,20),("variacao_revenda_pct","Variação do preço nos cenários (%)",0.0001,90)]),
+("Financiamento hipotético",[("financiado","Valor financiado (R$)",0.01,1000000000),("juros_mensais_pct","Juros efetivos mensais (%)",0.0001,20),("prazo_financiamento","Prazo do contrato (meses)",1,420)])
+] %}
+<section class="bg-white border rounded-xl p-5"><h2 class="text-lg font-semibold mb-3">{{titulo}}</h2>
+<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+{% for nome, label, step, maximo in campos %}
+<label class="text-sm">{{label}}<input class="block border w-full rounded p-2 mt-1" type="number" name="{{nome}}" value="{{p[nome]}}" min="{{1 if nome in ('horizonte_meses','prazo_financiamento') else 0.01 if nome in ('lance','preco_revenda') else 0}}" max="{{maximo}}" step="{{step}}" required></label>
+{% endfor %}
+{% if titulo=="Financiamento hipotético" %}
+<label class="text-sm">Sistema de amortização<select class="block border w-full rounded p-2 mt-1" name="amortizacao">{% for v in ["PRICE","SAC"] %}<option {% if p.amortizacao==v %}selected{% endif %}>{{v}}</option>{% endfor %}</select></label>
+{% endif %}</div>
+{% if titulo=="Compra e revenda" %}<p class="text-sm text-slate-600 mt-3">Referência de revenda: {{r.origem_preco_revenda}}. Informe valores de mercado próprios; avaliação não garante preço de saída. Custos zerados não significam isenção.</p>{% endif %}
+{% if titulo=="Financiamento hipotético" %}<p class="text-sm text-slate-600 mt-3">Deixe valor financiado em zero para compra à vista. A simulação usa taxa fixa sem indexação, IOF ou CET; inclua seguros e demais despesas nas premissas.</p>{% endif %}</section>
+{% endfor %}
+<div class="flex gap-2"><button class="bg-emerald-700 text-white font-semibold rounded-lg px-5 py-3">Recalcular cenários</button><a href="/imovel/{{r.imovel.numero_caixa}}/investimento" class="border rounded-lg px-5 py-3">Restaurar hipóteses</a></div>
+</form>
+<h2 class="text-2xl font-bold mt-8 mb-3">Resultado do cenário base</h2>
+<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+{% for label, valor in [("Capital inicial",r.capital_inicial|moeda),("Lucro / prejuízo nominal",b.lucro|moeda),("ROI acumulado",b.roi|pct),("Necessidade máxima de caixa",b.necessidade_maxima_caixa|moeda),("Preço de revenda de equilíbrio",r.preco_equilibrio|moeda),("Valor presente líquido (VPL)",b.vpl|moeda)] %}
+<section class="bg-white border rounded-xl p-5"><p class="text-sm text-slate-600">{{label}}</p><p class="text-2xl font-bold mt-2">{{valor}}</p></section>
+{% endfor %}</div>
+<p class="text-sm text-slate-600 mt-3">ROI = lucro nominal ÷ capital aportado (capital inicial mais todos os fluxos operacionais ou de saída negativos, sem compensar aportes com retiradas anteriores). Não anualizado. O VPL desconta os fluxos mensais pela taxa informada. Necessidade máxima de caixa é o maior déficit acumulado, incluindo despesas antes da revenda.</p>
+<section class="bg-white border rounded-xl p-5 mt-6 overflow-x-auto">
+<h2 class="text-xl font-semibold mb-3">Sensibilidade ao preço de saída</h2>
+<table class="w-full text-sm whitespace-nowrap"><thead class="bg-slate-100"><tr>{% for label in ["Cenário","Preço de saída","Lucro / perda","ROI","VPL","Caixa máximo"] %}<th class="text-right first:text-left p-3">{{label}}</th>{% endfor %}</tr></thead>
+<tbody>{% for c in r.cenarios %}<tr class="border-b {% if c.nome=='Base' %}bg-emerald-50{% endif %}"><th class="text-left p-3">{{c.nome}}</th><td class="p-3 text-right">{{c.preco_revenda|moeda}}</td><td class="p-3 text-right {% if c.lucro<0 %}text-red-700{% else %}text-emerald-800{% endif %}">{{c.lucro|moeda}}</td><td class="p-3 text-right">{{c.roi|pct}}</td><td class="p-3 text-right">{{c.vpl|moeda}}</td><td class="p-3 text-right">{{c.necessidade_maxima_caixa|moeda}}</td></tr>{% endfor %}</tbody></table>
+<p class="text-xs text-slate-600 mt-3">Os cenários alteram apenas o preço de saída, mantendo as demais hipóteses constantes; não são probabilidades.</p></section>
+<div class="grid md:grid-cols-2 gap-4 mt-6">
+<section class="bg-white border rounded-xl p-5"><h2 class="text-lg font-semibold">Aquisição estimada</h2>{% with p=r.compra %}{% include "custos.html" %}{% endwith %}</section>
+<section class="bg-white border rounded-xl p-5"><h2 class="text-lg font-semibold mb-3">Operação e saída</h2>
+{% for label, valor in [("Aluguéis recebidos",r.aluguel_total),("Despesas operacionais",r.custos_operacionais),("Parcelas pagas",r.parcelas_pagas),("Juros incluídos nas parcelas",r.juros_pagos),("Resultado operacional",r.resultado_operacional),("Saldo devedor a quitar",r.saldo_quitacao),("Montante líquido na venda",b.saida_liquida),("Capital total aportado",b.capital_aportado)] %}<div class="flex justify-between border-b py-2 text-sm"><span>{{label}}</span><strong>{{valor|moeda}}</strong></div>{% endfor %}</section></div>
+<section class="bg-white border rounded-xl p-5 mt-6 overflow-x-auto"><h2 class="text-xl font-semibold mb-3">Fluxo de caixa mensal · base</h2>
+<table class="w-full text-sm whitespace-nowrap"><thead class="bg-slate-100"><tr>{% for label in ["Mês","Aluguel","Despesas","Parcela","Saldo devedor","Saída líquida","Fluxo do mês","Acumulado"] %}<th class="p-2 text-right first:text-left">{{label}}</th>{% endfor %}</tr></thead>
+<tbody>{% for f in r.fluxo %}<tr class="border-b"><td class="p-2">{{f.mes}}</td>{% for k in ["aluguel","custo_mensal","parcela","saldo_devedor","saida_liquida","fluxo","acumulado"] %}<td class="p-2 text-right {% if f[k]<0 %}text-red-700{% endif %}">{{f[k]|moeda}}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+<p class="text-xs text-slate-600 mt-3">No mês 0 entram aquisição, reforma e custos extras, deduzido o financiamento. A venda e a quitação ocorrem no fim do horizonte; saldo devedor da última linha é antes da quitação.</p></section>
+<p class="text-sm text-slate-600 mt-5">{{r.aviso}} Não há valorização automática, reajuste de aluguel, inflação, apuração fiscal automática ou custos omitidos calculados pelo sistema.</p>
+{% endblock %}

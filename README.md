@@ -1,4 +1,4 @@
-# Desconto Real — v0.3 Inteligência de Mercado
+# Desconto Real — v0.4 Inteligência de Investimentos
 
 MVP informativo de imóveis da Caixa — desconto líquido estimado, não desconto de vitrine. **Agente propõe; Flow decide; código calcula; humano aprova.** Não executa lances nem recomenda investimentos.
 
@@ -145,3 +145,58 @@ líquido negativo e 3.740 com desconto líquido >=15%. Mediana do preço mínimo
 filtrados do painel e feed verificados. Sem chamadas reais à Caixa/Groq nesta
 validação e sem editais aprovados na amostra; todos os imóveis receberam sinal alto
 por falta de evidência documental. A suíte usa citações/PDFs simulados.
+
+## V0.4 — Investment Intelligence
+
+Em qualquer imóvel, **Simular investimento** abre `/imovel/{numero}/investimento`.
+A API `POST /api/imoveis/{numero}/investimento` recebe um JSON de premissas
+(exemplo exclusivamente ilustrativo):
+
+```json
+{
+  "lance": 100000,
+  "preco_revenda": 150000,
+  "reforma": 10000,
+  "custos_extras_compra": 5000,
+  "horizonte_meses": 12,
+  "aluguel_mensal": 1000,
+  "meses_sem_aluguel": 2,
+  "custo_mensal": 500,
+  "comissao_venda_pct": 5,
+  "custos_venda_fixos": 2500,
+  "financiado": 0,
+  "juros_mensais_pct": 0,
+  "prazo_financiamento": 240,
+  "amortizacao": "PRICE",
+  "taxa_desconto_mensal_pct": 0,
+  "variacao_revenda_pct": 10
+}
+```
+
+- O precificador V0.3 continua responsável por lance, comissão de compra, ITBI,
+  registro, provisões de débitos e desocupação. Reforma e extras de compra são
+  adicionados no mês 0, sem duplicar os custos já computados.
+- Lance inicial = preço mínimo; revenda inicial = avaliação Caixa (não preço
+  confirmado de mercado). Demais custos, juros e receitas iniciam em zero,
+  horizonte em 12 meses, sensibilidade de revenda em 10%. Revise todos os valores.
+- SAC e Price, juros mensais efetivos constantes, sem correção monetária, CET,
+  seguros automáticos ou tarifas; prestação e juros em centavos. Limite de
+  financiamento = lance; prazo de contrato até 420 meses; horizonte até 120
+  meses. A venda ocorre depois da operação do último mês, com quitação do saldo
+  anterior à venda. Simulação não garante elegibilidade.
+- Fluxos do mês 0 e mensais, incluindo o impacto de vacância inicial. Não assume
+  valorização, reajuste de aluguel, inflação ou cálculo fiscal automático.
+- Lucro = soma dos fluxos; ROI acumulado = lucro / (capital inicial + saídas
+  operacionais negativas + eventual saída líquida negativa), sem compensar
+  aportes com retiradas anteriores. Não anualizado. Se não há aportes, ROI nulo.
+  Necessidade máxima de caixa considera o maior déficit acumulado, inclusive
+  imediatamente antes da venda. VPL usa taxa de desconto mensal informada
+  (zero = lucro nominal). Equilíbrio = preço de revenda nominal que cobre os
+  fluxos e custos de saída. Três cenários variam somente o preço de saída.
+- Valores decimais da nova API são serializados como strings para preservar
+  precisão monetária. As demais APIs mantêm contrato anterior. Sem migração,
+  sem persistência de simulações e sem alteração do CrewAI Flow.
+- Testes: 39 aprovados, Ruff OK. Smoke test offline em 3 imóveis reais de Niterói
+  da base RJ previamente importada (24/12/2026), 6 cenários à vista/financiados
+  e 3 páginas HTML; conferido fechamento em centavos e ordenação de sensibilidade.
+  Sem requisições reais à Caixa ou Groq nesta etapa.
