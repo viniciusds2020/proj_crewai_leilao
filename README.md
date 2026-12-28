@@ -1,4 +1,4 @@
-# Desconto Real — v0.5 Avaliação Comparativa
+# Desconto Real — v0.6 Assistente Conversacional
 
 MVP informativo de imóveis da Caixa — desconto líquido estimado, não desconto de vitrine. **Agente propõe; Flow decide; código calcula; humano aprova.** Não executa lances nem recomenda investimentos.
 
@@ -271,3 +271,73 @@ referências de preço mínimo disponíveis, 31 insuficientes. Conferidos
 percentis, tamanho da amostra, ausência do próprio imóvel e base da área;
 páginas HTML com e sem estimativa verificadas. Dados externos testados com
 amostras sintéticas, sem chamadas reais à Caixa/Groq/portais nesta etapa.
+
+## V0.6 — Agentic Real Estate Advisor
+
+Acesse **Assistente** em `/assistente`; a API `POST /api/assistente` recebe:
+
+```json
+{
+  "pergunta": "Apartamentos em Niterói até R$ 300 mil com desconto mínimo de 15%",
+  "usar_ia": false
+}
+```
+
+Envie o objeto `contexto` devolvido pela API na próxima pergunta. O contexto
+contém filtros tipados, imóvel selecionado e até 10 referências recentes;
+não há histórico persistido de conversas no aplicativo. A interface mantém
+esse estado em memória até iniciar nova conversa ou recarregar a página.
+
+Intenções permitidas: buscar, mercado, dossie, avaliacao, investimento,
+comparar (até três imóveis) e esclarecer. Exemplos:
+
+- "Quantos imóveis em Niterói?"
+- "Apartamentos em Niterói até R$ 300 mil com desconto mínimo de 15%"
+- "Agora até R$ 200 mil"
+- "Detalhes do primeiro"
+- "Avaliação do primeiro"
+- "Simule investimento do primeiro com reforma de 10 mil e 12 meses"
+- "Compare os primeiros"
+
+**Modo local:** sem chamadas LLM, vocabulário limitado de PT-BR e filtros
+conhecidos (cidade/bairro da base, UF, tipo, preço/área, desconto, financiamento,
+modalidade, risco e edital aprovado). Termos não reconhecidos podem ser
+ignorados; o plano/filtros efetivamente usados são devolvidos para revisão.
+Premissas financeiras reconhecidas localmente: lance, revenda, reforma,
+aluguel, custo mensal, financiado e horizonte; demais valores são os defaults
+hipotéticos da V0.4. Link abre o simulador com as premissas efetivamente usadas
+para revisão. Não automatiza compra, aprovação, coleta ou alteração.
+
+**Modo CrewAI/Groq opt-in:** configure `ADVISOR_LLM_ENABLED=true`,
+`GROQ_API_KEY` e opcionalmente `ADVISOR_GROQ_MODEL` no ambiente local (não
+compartilhe chaves); selecione o checkbox na interface ou envie `usar_ia:true`.
+Planejamento por CrewAI nativo: especialista de intenção (pesquisador, mercado,
+documental, avaliação, financeiro, comparação ou intenção geral) e supervisor
+sequencial, ambos com saída Pydantic e sem ferramentas. Os agentes não
+consultam diretamente o banco, não avaliam evidência bruta, não escrevem SQL
+e não geram fatos/respostas financeiras. O código valida o plano, bloqueia
+referências não presentes na pergunta/contexto, ignora premissas financeiras
+do LLM e executa os serviços somente leitura; responde com cartões
+determinísticos e links de origem, nunca com texto financeiro inventado
+pelo modelo. Sem IA, em erro ou se ocupado, usa o plano local.
+
+A pergunta/contexto tipado (com mascaramento conservador de dados pessoais)
+é enviado ao provedor somente no modo opt-in; não enviar informações
+pessoais/credenciais. Não são enviados PDFs, citações nem resultados do banco
+ao LLM. Sem registro de pergunta no audit do aplicativo; a biblioteca/provedor
+podem ter políticas próprias. GuardedLLM reaproveita orçamento, limites RPM/TPM,
+máximo de três tentativas por instância, timeout e trilha de chamadas.
+Só uma sessão Crew do assistente por processo entra simultaneamente; não
+expor API com credenciais habilitadas à internet sem autenticação e limites
+adicionais (Docker por padrão liga porta a localhost).
+Execuções `ConsultorCrew` são auditáveis no admin sem misturar a última
+coleta na saúde. Nenhuma migração nova. Crew e Flow documentais preservados.
+
+Validação: 49 testes locais aprovados e Ruff OK. Testes incluem Crew nativa
+com kickoff simulado, resposta sem chave, referência inventada bloqueada,
+aprovação humana e isolamento real/demo. Smoke test no banco RJ previamente
+importado de 24/12/2026: conversa de sete perguntas, contagem 60 em Niterói,
+31 apartamentos com preço até R$ 300 mil e desconto líquido >=15%,
+25 ao reduzir teto para R$ 200 mil, dossiê, avaliação, simulação e comparação
+com contexto; HTML verificado. Sem teste de chamadas reais ao Groq ou Caixa
+nesta versão. O modo local não é um NLP geral nem aconselhamento financeiro.

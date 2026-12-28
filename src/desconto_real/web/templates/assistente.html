@@ -1,0 +1,113 @@
+{% extends "base.html" %}{% block content %}
+<div class="flex flex-wrap justify-between items-start gap-3">
+<div><h1 class="text-3xl font-bold">Assistente imobiliário</h1><p class="text-slate-600 mt-2">Consulte imóveis, evidências, comparáveis e simulações da base local.</p></div>
+<button type="button" id="limpar-chat" class="border rounded-lg px-4 py-2 text-sm">Nova conversa</button></div>
+<div class="grid lg:grid-cols-[1fr_280px] gap-5 mt-6">
+<section class="bg-white border rounded-xl overflow-hidden flex flex-col">
+<div id="conversa" role="log" aria-live="polite" class="min-h-[280px] max-h-[65vh] overflow-y-auto p-5 space-y-4">
+<div class="bg-slate-100 rounded-xl p-4 text-sm">Como posso ajudar? Comece com uma pesquisa de imóveis ou pergunte pelo número da Caixa. Depois, peça detalhes, avaliação ou simulação de um resultado.</div>
+</div>
+<form id="form-chat" class="border-t p-4 space-y-3">
+<label class="sr-only" for="pergunta">Sua pergunta</label>
+<textarea id="pergunta" required maxlength="1500" rows="3" class="block border rounded-lg w-full p-3" placeholder="Ex.: Apartamentos em Niterói até R$ 300 mil"></textarea>
+<div class="flex flex-wrap items-center justify-between gap-2">
+<label class="text-xs text-slate-600"><input id="usar-ia" type="checkbox" {% if not ia_disponivel %}disabled{% endif %}> Planejar com CrewAI/Groq {% if not ia_disponivel %}(desativado na configuração){% endif %}</label>
+<button id="enviar" class="bg-emerald-700 text-white rounded-lg px-5 py-2 font-semibold">Enviar</button></div>
+<p class="text-xs text-slate-500">Modo local funciona sem rede. Ao ativar IA, a pergunta e o contexto de filtros são enviados ao provedor Groq; não inclua informações pessoais ou credenciais.</p>
+</form></section>
+<aside class="space-y-4">
+<section class="bg-white border rounded-xl p-4"><h2 class="font-semibold mb-3">Perguntas de exemplo</h2><div class="space-y-2">
+{% for q in ["Apartamentos em Niterói até R$ 300 mil","Quantos imóveis em Niterói?","Mostre imóveis com desconto mínimo de 15%","Detalhes do primeiro","Avaliação do primeiro","Simule investimento do primeiro","Compare os primeiros"] %}
+<button type="button" class="exemplo text-left w-full border rounded-lg p-2 text-sm hover:bg-slate-50" data-pergunta="{{q}}">{{q}}</button>
+{% endfor %}</div></section>
+<section class="bg-white border rounded-xl p-4"><h2 class="font-semibold mb-2">Contexto da conversa</h2><p id="contexto-atual" class="text-sm text-slate-600">Nenhum imóvel selecionado.</p></section>
+</aside></div>
+<script>
+(() => {
+  const form = document.getElementById("form-chat");
+  const conversa = document.getElementById("conversa");
+  const pergunta = document.getElementById("pergunta");
+  const enviar = document.getElementById("enviar");
+  const limpar = document.getElementById("limpar-chat");
+  let contexto = {};
+  let ocupado = false;
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function append(node) {
+    conversa.append(node);
+    conversa.scrollTop = conversa.scrollHeight;
+  }
+  function render(r) {
+    const box = el("div", "bg-slate-50 border rounded-xl p-4 space-y-3");
+    box.append(el("p", "text-xs text-slate-500", r.modo === "crewai" ? "Planejamento CrewAI · dados locais" : "Modo local · dados da plataforma"));
+    box.append(el("p", "font-medium", r.mensagem));
+    if (r.plano && ["buscar","mercado"].includes(r.plano.intencao)) {
+      const f = r.plano.filtros;
+      const valores = Object.entries(f).filter(([k,v]) => k !== "page" && v !== null && v !== "" && v !== false);
+      box.append(el("p","text-xs text-slate-600", "Filtros aplicados: "+valores.map(([k,v])=>k+": "+String(v)).join(" · ")));
+    }
+    for (const dado of r.itens || []) {
+      const card = el("section", "bg-white border rounded-lg p-3 space-y-1");
+      card.append(el("h3", "font-semibold text-sm", dado.titulo));
+      for (const x of dado.detalhes) card.append(el("p","text-sm text-slate-700 break-words",x));
+      if (dado.links.length) {
+        const links = el("div", "flex flex-wrap gap-3 pt-1");
+        for (const l of dado.links) {
+          if (typeof l.url !== "string" || !l.url.startsWith("/imovel/")) continue;
+          const a = el("a","text-sm font-medium text-emerald-800",l.rotulo);
+          a.href = l.url; links.append(a);
+        }
+        card.append(links);
+      }
+      box.append(card);
+    }
+    for (const a of r.avisos || []) box.append(el("p","text-xs text-slate-600",a));
+    append(box);
+    contexto = r.contexto || {};
+    const selecionado = contexto.selecionado;
+    const quantidade = (contexto.resultados || []).length;
+    document.getElementById("contexto-atual").textContent =
+      (selecionado ? "Imóvel: "+selecionado : "Nenhum imóvel selecionado.")+" · "+quantidade+" resultados lembrados.";
+  }
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (ocupado) return;
+    const texto = pergunta.value.trim();
+    if (!texto) return;
+    ocupado = true; enviar.disabled = true; limpar.disabled = true;
+    append(el("p","ml-auto max-w-[85%] bg-emerald-100 rounded-xl p-3 text-sm break-words", texto));
+    pergunta.value = "";
+    const status = el("p","text-sm text-slate-500","Consultando a plataforma…");
+    append(status);
+    try {
+      const req = await fetch("/api/assistente", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({pergunta:texto, contexto:contexto, usar_ia:document.getElementById("usar-ia").checked})
+      });
+      const data = await req.json();
+      if (!req.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Consulta inválida. Confira os filtros e o imóvel.");
+      status.remove(); render(data);
+    } catch (e) {
+      status.textContent = "Não foi possível concluir: "+e.message;
+      status.className = "text-sm text-red-800";
+    } finally {
+      ocupado = false; enviar.disabled = false; limpar.disabled = false; pergunta.focus();
+    }
+  });
+  for (const b of document.querySelectorAll(".exemplo")) b.addEventListener("click", () => {
+    if (!ocupado) { pergunta.value = b.dataset.pergunta; form.requestSubmit(); }
+  });
+  limpar.addEventListener("click", () => {
+    if (ocupado) return;
+    contexto = {};
+    conversa.replaceChildren(el("p","bg-slate-100 rounded-xl p-4 text-sm","Nova conversa iniciada."));
+    document.getElementById("contexto-atual").textContent = "Nenhum imóvel selecionado.";
+    pergunta.value = ""; pergunta.focus();
+  });
+})();
+</script>
+{% endblock %}
