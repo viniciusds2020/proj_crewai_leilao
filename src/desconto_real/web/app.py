@@ -1,6 +1,7 @@
 import base64
 import hmac
 import os
+import re
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -16,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import defer
 
 from desconto_real import settings  # noqa: F401
+from desconto_real.crews.consultor_crew import ia_disponivel, planejar
 from desconto_real.db.models import (
     AnaliseEdital,
     ChamadaLLM,
@@ -37,6 +39,7 @@ from desconto_real.domain.precificador import precificar
 from desconto_real.domain.risco import avaliar_risco
 from desconto_real.flows.desconto_real_flow import DescontoRealFlow
 from desconto_real.tools.caixa_csv_tool import UFS
+from desconto_real.web.assistente import PerguntaChat, PlanoConsulta, executar, rotear_local
 from desconto_real.web.mercado import Filtros, resumo
 
 app = FastAPI(title="Desconto Real")
@@ -432,6 +435,63 @@ def avaliacao_externa_html(
     )
 
 
+def dossie_chat(numero):
+    with session() as db:
+        item = buscar(db, numero)
+        if item.demo != (os.getenv("DEMO_MODE", "true").lower() == "true"):
+            raise HTTPException(404, "Imóvel não encontrado neste modo")
+        return detalhe(db, item)
+
+
+def catalogo_chat():
+    with session() as db:
+        demo = os.getenv("DEMO_MODE", "true").lower() == "true"
+        rows = db.execute(
+            select(Imovel.uf, Imovel.cidade, Imovel.bairro)
+            .where(Imovel.demo == demo, Imovel.status == "ativo")
+            .distinct()
+        )
+        return [dict(uf=u, cidade=c, bairro=b) for u, c, b in rows]
+
+
+@app.post("/api/assistente")
+def api_assistente(dados: PerguntaChat):
+    try:
+        local = rotear_local(dados.pergunta, dados.contexto, catalogo_chat())
+    except (ValueError, ArithmeticError):
+        local = PlanoConsulta(intencao="esclarecer", filtros=dados.contexto.filtros)
+    plano, modo, execucao, aviso_ia = local, "local", None, None
+    if dados.usar_ia:
+        plano, modo, execucao, aviso_ia = planejar(dados.pergunta, dados.contexto, local)
+    # A Crew não pode selecionar números ausentes da pergunta e do contexto tipado.
+    permitidos = {x.upper() for x in re.findall(r"\b(?:DEMO-\d+|\d{13})\b", dados.pergunta, re.I)}
+    permitidos.update(x.upper() for x in dados.contexto.resultados)
+    if dados.contexto.selecionado:
+        permitidos.add(dados.contexto.selecionado.upper())
+    refs = [n for n in [plano.numero, *plano.numeros] if n]
+    if any(n.upper() not in permitidos for n in refs):
+        plano, modo, aviso_ia = local, "local", "Plano IA rejeitado: referência não informada."
+    r = executar(
+        plano,
+        dados.contexto,
+        {"mercado": mercado, "dossie": dossie_chat, "avaliacao": avaliacao, "investimento": investimento},
+    )
+    r.update(modo=modo, execucao_id=execucao, demo=os.getenv("DEMO_MODE", "true").lower() == "true")
+    if aviso_ia:
+        r["avisos"].append(aviso_ia)
+    if r["demo"]:
+        r["avisos"].append("Demonstração: dados fictícios.")
+    r["avisos"].append(AVISO)
+    return JSONResponse(jsonable_encoder(r, custom_encoder={Decimal: str}))
+
+
+@app.get("/assistente", response_class=HTMLResponse)
+def assistente_html(request: Request):
+    return templates.TemplateResponse(
+        request=request, name="assistente.html", context={"aviso": AVISO, "ia_disponivel": ia_disponivel()}
+    )
+
+
 class ColetaInput(BaseModel):
     uf: str = "RJ"
 
@@ -531,7 +591,12 @@ def revisar(numero: str, acao: str):
 def saude():
     with session() as db:
         latest = db.scalar(select(Coleta).order_by(Coleta.executada_em.desc()).limit(1))
-        run = db.scalar(select(ExecucaoFlow).order_by(ExecucaoFlow.iniciada_em.desc()).limit(1))
+        run = db.scalar(
+            select(ExecucaoFlow)
+            .where(ExecucaoFlow.flow_nome == "DescontoRealFlow")
+            .order_by(ExecucaoFlow.iniciada_em.desc())
+            .limit(1)
+        )
         items = list(db.scalars(select(Imovel)))
         return {
             "status": "ok",
